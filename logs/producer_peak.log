@@ -1,0 +1,10 @@
+2026-11-24 16:12:20,668 | INFO | START scenario=peak base_rate=200 duration=8s topic=ecom.events.raw
+2026-11-24 16:12:20,694 | INFO | sec=001 target=200 sent_sec=200 acked_total=200 ack_p95_ms=21.8 loop_ms=24.7
+2026-11-24 16:12:21,691 | INFO | sec=002 target=200 sent_sec=200 acked_total=400 ack_p95_ms=20.9 loop_ms=21.0
+2026-11-24 16:12:22,694 | INFO | sec=003 target=200 sent_sec=200 acked_total=600 ack_p95_ms=20.8 loop_ms=22.7
+2026-11-24 16:12:23,693 | INFO | sec=004 target=200 sent_sec=200 acked_total=800 ack_p95_ms=20.8 loop_ms=21.0
+2026-11-24 16:12:24,695 | INFO | sec=005 target=200 sent_sec=200 acked_total=1000 ack_p95_ms=20.7 loop_ms=21.6
+2026-11-24 16:12:25,697 | INFO | sec=006 target=200 sent_sec=200 acked_total=1200 ack_p95_ms=20.7 loop_ms=21.8
+2026-11-24 16:12:26,699 | INFO | sec=007 target=200 sent_sec=200 acked_total=1400 ack_p95_ms=20.6 loop_ms=22.3
+2026-11-24 16:12:27,700 | INFO | sec=008 target=200 sent_sec=200 acked_total=1600 ack_p95_ms=20.6 loop_ms=22.2
+2026-11-24 16:12:28,682 | INFO | DONE {"scenario": "peak", "topic": "ecom.events.raw", "duration_s": 8.01, "sent": 1600, "acked": 1600, "achieved_rate": 199.7, "ack_avg_ms": 16.5, "ack_p95_ms": 20.56}

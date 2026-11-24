@@ -1,0 +1,10 @@
+{
+  "scenario": "normal",
+  "topic": "ecom.events.raw",
+  "duration_s": 8.01,
+  "sent": 800,
+  "acked": 800,
+  "achieved_rate": 99.9,
+  "ack_avg_ms": 17.21,
+  "ack_p95_ms": 42.69
+}

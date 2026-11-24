@@ -1,0 +1,10 @@
+{
+  "scenario": "flash",
+  "topic": "ecom.events.raw",
+  "duration_s": 12.02,
+  "sent": 4500,
+  "acked": 4500,
+  "achieved_rate": 374.5,
+  "ack_avg_ms": 30.94,
+  "ack_p95_ms": 52.64
+}

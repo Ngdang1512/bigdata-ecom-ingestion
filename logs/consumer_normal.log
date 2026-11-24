@@ -1,0 +1,2 @@
+2026-11-24 16:22:27,885 | INFO | START verify scenario=normal topic=ecom.events.raw
+2026-11-24 16:22:36,185 | INFO | DONE {"scenario": "normal", "received": 800, "unique": 800, "duplicates": 0, "missing": 0, "missing_sample": [], "producer_to_broker_avg_ms": 0.36, "producer_to_broker_p95_ms": 0, "replay_e2e_avg_ms": 625735.03, "replay_e2e_p95_ms": 629022.09, "replay_e2e_max_ms": 629298.05, "event_types": {"view_product": 431, "search": 122, "add_to_cart": 134, "checkout": 68, "purchase": 45}, "statuses": {"success": 799, "failed": 1}, "bot_events": 8}

@@ -1,0 +1,25 @@
+{
+  "scenario": "flash",
+  "received": 4500,
+  "unique": 4500,
+  "duplicates": 0,
+  "missing": 0,
+  "missing_sample": [],
+  "producer_to_broker_avg_ms": 0.03,
+  "producer_to_broker_p95_ms": 0,
+  "replay_e2e_avg_ms": 597874.12,
+  "replay_e2e_p95_ms": 603577.0,
+  "replay_e2e_max_ms": 604583.93,
+  "event_types": {
+    "view_product": 2375,
+    "checkout": 394,
+    "add_to_cart": 741,
+    "purchase": 302,
+    "search": 688
+  },
+  "statuses": {
+    "success": 4472,
+    "failed": 28
+  },
+  "bot_events": 43
+}
