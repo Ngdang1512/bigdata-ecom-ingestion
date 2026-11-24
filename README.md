@@ -4,6 +4,36 @@
 
 > Không dùng dữ liệu thật của người dùng. Mọi `user_id`, `session_id` đều là dữ liệu synthetic do `src/data_generator.py` sinh ra.
 
+## Dùng đồ án này như thế nào?
+
+Web app thường chỉ cần mở trình duyệt. Đồ án này là **pipeline streaming**, nên trình tự là: khởi động Kafka → chạy producer để đẩy sự kiện → chạy consumer để kiểm chứng → mở trang web để xem kết quả.
+
+Repo private: `https://github.com/Ngdang1512/bigdata-ecom-ingestion`
+
+```powershell
+git clone https://github.com/Ngdang1512/bigdata-ecom-ingestion.git
+cd bigdata-ecom-ingestion
+
+# 1. Khởi động Kafka
+docker compose up -d --wait kafka
+
+# 2. Sinh dữ liệu và đẩy vào topic ecom.events.raw (kịch bản flash sale)
+docker compose --profile demo run --rm producer `
+  python src/producer.py --scenario flash --duration 12
+
+# 3. Consumer đọc lại từ đầu, đếm thiếu/trùng, lưu sự kiện cho web UI
+docker compose --profile verify run --rm consumer `
+  python src/consumer_verify.py --scenario flash --duration 12
+
+# 4. Gom số liệu thành docs/RESULTS.md
+docker compose --profile demo run --rm producer python src/analyze_results.py
+
+# 5. Mở trang demo
+docker compose --profile web up -d web
+```
+
+Sau bước 5, mở trình duyệt tại **http://localhost:8000**. Trang web hiện KPI, bảng 3 kịch bản, danh sách sự kiện và log producer; tự làm mới mỗi 5 giây.
+
 ## Cấu trúc
 
 ```text
