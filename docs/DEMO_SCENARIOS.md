@@ -85,7 +85,6 @@ Lấy từ `docs/RESULTS.md` sau khi chạy `analyze_results.py`:
 4. 5 dòng JSON từ `kafka-console-consumer`.
 5. File `data/sample/sample_events.json` (100 dòng).
 6. `docs/RESULTS.md` + (nếu cài matplotlib) `docs/throughput.png`.
-7. Ảnh chụp trang **http://localhost:8000** (Web UI) với bảng kết quả + danh sách sự kiện.
 
 ## 6. Cách lập luận khả năng mở rộng (1,5 điểm)
 

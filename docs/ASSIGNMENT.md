@@ -6,7 +6,7 @@
 |---|---|---|---|
 | SV 1 (Tên: …) | Thiết kế schema + sinh dữ liệu + producer | `src/data_generator.py`, `src/producer.py`, `data/sample/sample_events.json` | ~35% |
 | SV 2 (Tên: …) | Hạ tầng Kafka + kiểm chứng + đo số liệu | `docker-compose.yml`, `Dockerfile.python`, `src/consumer_verify.py`, `logs/`, `data/results/` | ~35% |
-| SV 3 (Tên: …) | Tài liệu + sơ đồ + web demo + tổng hợp kết quả | `README.md`, `src/web_app.py`, `docs/DATA_CONTRACT.md`, `docs/DEMO_SCENARIOS.md`, `docs/REPORT_OUTLINE.md`, `docs/RESULTS.md`, slide | ~30% |
+| SV 3 (Tên: …) | Tài liệu + sơ đồ + tổng hợp kết quả | `README.md`, `docs/DATA_CONTRACT.md`, `docs/DEMO_SCENARIOS.md`, `docs/REPORT_OUTLINE.md`, `docs/RESULTS.md`, slide | ~30% |
 
 ## Ghi chú đóng góp thực tế
 

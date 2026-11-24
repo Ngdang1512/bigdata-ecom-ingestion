@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import time
-from collections import Counter, deque
+from collections import Counter
 from pathlib import Path
 from typing import List, Set
 
@@ -32,9 +32,6 @@ def main() -> None:
         "--scenario", choices=["normal", "peak", "flash"], default="normal"
     )
     parser.add_argument("--duration", type=int, default=20)
-    parser.add_argument(
-        "--events-limit", type=int, default=200, help="So su kien luu cho web UI"
-    )
     parser.add_argument("--log-dir", type=Path, default=Path("logs"))
     parser.add_argument("--result-dir", type=Path, default=Path("data/results"))
     args = parser.parse_args()
@@ -66,7 +63,6 @@ def main() -> None:
     seqs: Set[int] = set()
     latencies: List[float] = []
     broker_latencies: List[float] = []
-    events = deque(maxlen=max(args.events_limit, 1))
     types: Counter = Counter()
     statuses: Counter = Counter()
     bot_count = 0
@@ -90,7 +86,6 @@ def main() -> None:
                     broker_latencies.append(msg.timestamp - event["producer_ts_ms"])
                 # E2E nay bao gom ca thoi gian cho consumer, nen chi de tham khao.
                 latencies.append(time.time() * 1000 - event["producer_ts_ms"])
-                events.append(event)
                 types[event["event_type"]] += 1
                 statuses[event["status"]] += 1
                 if event.get("is_bot"):
@@ -125,12 +120,6 @@ def main() -> None:
     }
     out = args.result_dir / f"consumer_{args.scenario}.json"
     out.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    events_path = args.result_dir / f"events_{args.scenario}.jsonl"
-    events_path.write_text(
-        "\n".join(json.dumps(event, ensure_ascii=False) for event in events) + "\n",
-        encoding="utf-8",
-    )
     logger.info("DONE %s", json.dumps(summary, ensure_ascii=False))
     print(json.dumps(summary, ensure_ascii=False))
 

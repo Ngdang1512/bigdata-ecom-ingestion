@@ -59,18 +59,3 @@ services:
       - ./data:/app/data
       - ./docs:/app/docs
     command: ["python", "src/consumer_verify.py", "--scenario", "normal", "--duration", "20"]
-
-  web:
-    build:
-      context: .
-      dockerfile: Dockerfile.python
-    profiles: ["web"]
-    ports:
-      - "8000:8000"
-    environment:
-      WEB_PORT: "8000"
-    volumes:
-      - ./data:/app/data
-      - ./logs:/app/logs
-      - ./docs:/app/docs
-    command: ["python", "src/web_app.py"]
