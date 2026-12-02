@@ -65,7 +65,7 @@ bằng pandas. Các phép `groupBy`, `join`, `countDistinct`, `percentile_approx
 |---|---|
 | Dòng thô → dòng sạch | 1.000.000 → **975.370** (97,54%) |
 | Dòng trùng bị loại | 4.950 (0,50%) |
-| Dòng không hợp lệ | 19.680 (1,98%) |
+| Dòng không hợp lệ | 19.680 (1,97% trên raw) |
 | Đơn hàng thành công | 12.702 |
 | GMV | **24.555.906.745 ₫** |
 | AOV | 1.933.232 ₫ |
