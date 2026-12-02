@@ -242,6 +242,7 @@ Spark là deterministic trên cùng input.
 | Bằng chứng | Đường dẫn |
 |---|---|
 | Thời gian stage và kích thước | `data/analytics/pipeline_run.json` |
+| Log lần chạy full | `docs/evidence/pipeline_full.log` |
 | Chất lượng dữ liệu | `data/analytics/quality_metrics.json` |
 | KPI tổng quan | `data/analytics/kpi_summary.json` |
 | Phễu | `data/analytics/funnel.csv` |
