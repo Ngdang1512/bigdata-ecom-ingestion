@@ -21,6 +21,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY requirements-ui.txt .
+RUN pip install --no-cache-dir --timeout 120 --retries 10 -r requirements-ui.txt
+
 COPY src/ src/
 COPY tests/ tests/
 

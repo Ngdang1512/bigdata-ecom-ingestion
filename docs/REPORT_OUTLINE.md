@@ -32,7 +32,8 @@ Gợi ý:
   - Xây pipeline xử lý dữ liệu lớn từ raw event đến KPI.
   - Chứng minh pipeline hoạt động trên 1–5 triệu event.
   - Đưa ra insight nghiệp vụ có thể hành động.
-- Phạm vi: Processing → Analytics; không làm ingestion real-time, không làm dashboard.
+- Phạm vi: Processing → Analytics; không làm ingestion real-time, không làm dashboard vận hành.
+  UI Streamlit chỉ đọc kết quả batch và là thành phần tùy chọn.
 - Câu hỏi kỹ thuật:
   1. Làm sạch và dedup 1 triệu event bằng Spark như thế nào?
   2. Các KPI nào phản ánh đúng hành vi mua hàng?
@@ -81,6 +82,7 @@ Bảng gợi ý:
   4. Clean/rejected storage.
   5. Spark KPI.
   6. Charts + report.
+  7. Streamlit UI (tùy chọn, chỉ đọc KPI/figures/report).
 - Giao diện dữ liệu giữa các bước (schema, format, partition).
 - Quyết định thiết kế và lập luận:
   - Vì sao Parquet thay vì CSV/JSON.
@@ -101,12 +103,15 @@ Bảng gợi ý:
   - `spark_clean.py`.
   - `spark_kpi.py`.
   - `make_charts.py`, `build_report.py`.
+  - `app.py` (Streamlit, tùy chọn, không chạy Spark).
 - Xử lý lỗi:
   - Output tồn tại → yêu cầu `--overwrite`.
   - Spark schema cố định.
   - Dòng lỗi không làm chết job mà vào rejected.
   - JSON serialization cho cột ngày.
 - Cách chạy: `make build`, `make smoke`, `make full`, `make test`.
+- Xem kết quả: `make ui` (tùy chọn, `http://localhost:8501`) hoặc đọc trực tiếp
+  `data/analytics/`, `docs/figures/`, `docs/ANALYTICS_RESULTS.md`.
 
 ## 6. Thực nghiệm và đánh giá
 
@@ -155,6 +160,7 @@ Bảng gợi ý:
 - Ảnh chụp terminal khi chạy `make full`.
 - Ảnh chụp cây thư mục output.
 - Ảnh biểu đồ.
+- Ảnh chụp UI Streamlit (`make ui`) nếu dùng.
 - Trích `kpi_summary.json`.
 - Trích file rejected để chứng minh lỗi được bắt.
 - Mô tả luồng demo 5–7 phút (xem `docs/DEMO_SCENARIOS.md`).
@@ -174,7 +180,8 @@ Bảng gợi ý:
 
 - Dữ liệu synthetic, chưa phải dữ liệu doanh nghiệp thật.
 - Local mode, chưa đo trên cluster nhiều máy.
-- Chưa có streaming, dashboard, dự báo.
+- Chưa có streaming, dashboard vận hành nhiều người dùng, dự báo.
+- UI Streamlit chỉ đọc kết quả batch, chưa có phân quyền/alert.
 - Chưa có dữ liệu chi phí marketing để tính ROAS/LTV.
 
 ### Bài học kỹ thuật

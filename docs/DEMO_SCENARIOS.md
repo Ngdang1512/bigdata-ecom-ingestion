@@ -27,7 +27,7 @@ make test
 Kỳ vọng:
 
 ```text
-9 passed
+10 passed
 ```
 
 Test kiểm tra:
@@ -38,6 +38,7 @@ Test kiểm tra:
 - Không ghi đè output nếu thiếu `--overwrite`.
 - Spark validation: null user, net amount âm, thiếu order id, status null bị loại;
   late event bị gắn cờ nhưng vẫn hợp lệ.
+- UI Streamlit render được với KPI hiện có (test tự bỏ qua nếu thiếu Streamlit).
 
 ---
 
@@ -151,7 +152,39 @@ SPARK_DRIVER_MEMORY=4g docker compose run --rm pipeline \
 
 ---
 
-## 7. Kịch bản demo thuyết trình (5–7 phút)
+## 7. Kịch bản 6 — UI Streamlit (tùy chọn)
+
+```bash
+# Build image và chạy UI nền
+make ui
+
+# Kiểm tra container
+docker compose ps ui
+
+# Health check
+curl -fsS http://localhost:8501/_stcore/health
+
+# Xem log
+make ui-logs
+
+# Dừng UI
+make ui-stop
+```
+
+Mở `http://localhost:8501`, kiểm tra:
+
+- 9 thẻ KPI: GMV, đơn hàng, AOV, conversion, người dùng, phiên, bỏ giỏ, mua lại, bot.
+- Tab **Tổng quan**: phễu, GMV theo ngày, hiệu năng pipeline.
+- Tab **Doanh thu**: GMV theo ngành hàng, thành phố, kênh, thiết bị, thanh toán.
+- Tab **Hành vi**, **Chất lượng**, **Biểu đồ**, **Báo cáo**.
+- Nút **Làm mới dữ liệu** và **Tải báo cáo Markdown**.
+
+UI chỉ đọc `data/analytics`, `docs/figures` và `docs/ANALYTICS_RESULTS.md`.
+Chạy lại pipeline rồi bấm **Làm mới dữ liệu** để thấy kết quả mới.
+
+---
+
+## 8. Kịch bản demo thuyết trình (5–7 phút)
 
 1. **Mở README** (30 giây): nêu scope Processing → Analytics và kiến trúc.
 2. **Chạy smoke** (1–2 phút) hoặc dùng kết quả full đã có.
@@ -165,11 +198,12 @@ SPARK_DRIVER_MEMORY=4g docker compose run --rm pipeline \
 6. **Mở 3 biểu đồ**: phễu, GMV ngành hàng, chất lượng dữ liệu.
 7. **Mở `docs/ANALYTICS_RESULTS.md`**: báo cáo tự sinh.
 8. **Mở `data/processed/rejected`**: chứng minh dòng lỗi được tách riêng.
-9. **Nêu scale**: 1M hiện tại, 5M chỉ đổi tham số; local mode → cluster không đổi logic.
+9. **Mở UI** (`make ui` → `http://localhost:8501`) nếu muốn demo trực quan.
+10. **Nêu scale**: 1M hiện tại, 5M chỉ đổi tham số; local mode → cluster không đổi logic.
 
 ---
 
-## 8. Bằng chứng cần lưu
+## 9. Bằng chứng cần lưu
 
 | Bằng chứng | Đường dẫn |
 |---|---|
@@ -181,6 +215,7 @@ SPARK_DRIVER_MEMORY=4g docker compose run --rm pipeline \
 | Biểu đồ | `docs/figures/*.png` |
 | Báo cáo | `docs/ANALYTICS_RESULTS.md` |
 | Test | output `make test` |
+| UI (tùy chọn) | ảnh chụp `http://localhost:8501` |
 
 Gợi ý lưu log:
 
@@ -191,7 +226,7 @@ make full 2>&1 | tee docs/evidence/pipeline_full.log
 
 ---
 
-## 9. Xử lý sự cố
+## 10. Xử lý sự cố
 
 | Lỗi | Nguyên nhân | Cách xử lý |
 |---|---|---|
@@ -202,3 +237,6 @@ make full 2>&1 | tee docs/evidence/pipeline_full.log
 | Docker hết RAM | 1M event + cache | Tăng RAM Docker lên 8–10 GB, đóng ứng dụng khác |
 | Report thiếu biểu đồ | Chưa chạy `make_charts` | Chạy `run_pipeline.sh --skip-generate --skip-clean --skip-kpi` |
 | Test import lỗi | Chạy sai working dir | Dùng `make test` hoặc `docker compose run --rm pipeline pytest -q` |
+| UI báo thiếu KPI | Chưa chạy pipeline | Chạy `make full` hoặc `make smoke`, rồi bấm **Làm mới dữ liệu** |
+| Cổng 8501 bị chiếm | Có app khác đang dùng | Chạy `UI_PORT=8601 make ui` và mở cổng mới |
+| UI lỗi sau khi sửa code | Image chưa build lại | Chạy `make ui` (target có `--build`) |

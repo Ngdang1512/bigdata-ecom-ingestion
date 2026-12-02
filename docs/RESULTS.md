@@ -232,10 +232,17 @@ cat data/analytics/pipeline_run.json
 cat data/analytics/quality_metrics.json
 cat data/analytics/kpi_summary.json
 ls docs/figures
+
+# Xem trực quan qua UI tùy chọn
+make ui
+# mở http://localhost:8501
 ```
 
 Với `--seed 42`, dữ liệu sinh ra có cùng phân phối và cùng chuỗi event; các KPI
 Spark là deterministic trên cùng input.
+
+UI Streamlit chỉ đọc các output trên; không chạy lại Spark và không ảnh hưởng
+kết quả batch. Dừng UI bằng `make ui-stop`.
 
 ## 8. Bằng chứng lưu kèm
 

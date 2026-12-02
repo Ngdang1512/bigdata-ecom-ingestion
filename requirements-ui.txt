@@ -1,0 +1,5 @@
+# Optional read-only UI. The batch pipeline does not need these packages.
+pandas==2.2.2
+streamlit==1.41.1
+# Keep the transitive chart dependency reproducible.
+altair==5.5.0

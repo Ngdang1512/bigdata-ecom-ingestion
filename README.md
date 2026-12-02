@@ -6,7 +6,8 @@
 làm sạch dữ liệu hành vi thương mại điện tử ở quy mô lớn, lưu trữ dạng Parquet,
 tính KPI bằng Spark SQL và trình bày kết quả dưới dạng bảng, biểu đồ, báo cáo.
 
-> Hệ thống **không** dùng Kafka trong critical path và **không** làm dashboard.
+> Hệ thống batch **không** dùng Kafka trong critical path. Giao diện Streamlit là
+> lớp trình bày **tùy chọn**, chỉ đọc kết quả có sẵn và không chạy lại Spark.
 > Phần Sources → Ingestion cũ được giữ nguyên trên branch `legacy-ingestion`.
 > Lý do chọn scope này: phù hợp trọng tâm xử lý dữ liệu lớn, có thể chứng minh
 > bằng thời gian xử lý, số dòng trước/sau làm sạch và KPI có ý nghĩa nghiệp vụ.
@@ -28,6 +29,8 @@ flowchart LR
     G --> J[Markdown report builder]
     I --> J
     J --> K[docs/ANALYTICS_RESULTS.md]
+    G -.-> L[Streamlit UI - tùy chọn, chỉ đọc]
+    I -.-> L
 ```
 
 | Tầng | Thành phần | Vai trò |
@@ -37,6 +40,7 @@ flowchart LR
 | Processing | PySpark 3.5.1 | Dedup, validate, tính timestamp/amount, tách rejected |
 | Analytics | Spark SQL | Tính phễu, GMV, AOV, conversion, bỏ giỏ, mua lại, KPI theo chiều |
 | Presentation | matplotlib + Markdown | Biểu đồ PNG và báo cáo tự sinh, không chỉnh tay số liệu |
+| Presentation (tùy chọn) | Streamlit | Xem KPI, bảng và biểu đồ đã sinh; không nằm trong critical path |
 
 Chi tiết schema và quy tắc dữ liệu: [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md).
 
@@ -81,47 +85,127 @@ Thời gian từng stage, kích thước dữ liệu và bảng KPI đầy đủ
 
 ---
 
-## 3. Chạy nhanh
+## 3. Chạy bằng terminal
 
-### Yêu cầu
+### 3.1. Chuẩn bị
 
 - Docker Desktop, cấp tối thiểu **8 GB RAM** cho Docker.
+- Cổng `8501` còn trống nếu muốn dùng UI tùy chọn.
 - Không cần cài Java/PySpark trên máy host: image dùng Python 3.11 + OpenJDK 17.
 
-### Lệnh
+```bash
+git clone <repo-url>
+cd bigdata-ecom-ingestion
+docker info >/dev/null && echo "Docker OK"
+make build
+```
+
+`make build` chỉ build image `ecom-analytics-pipeline:local`; chưa sinh dữ liệu.
+
+### 3.2. Smoke test rồi chạy đầy đủ
 
 ```bash
-# 1) Build image
-make build
-
-# 2) Smoke test 20.000 event, khoảng 1–2 phút
+# 20.000 event, khoảng 1–2 phút
 make smoke
 
-# 3) Chạy đầy đủ 1.000.000 event
+# Kiểm tra output sau smoke test
+ls data/analytics
+ls docs/figures
+cat data/analytics/kpi_summary.json
+
+# Chạy đầy đủ 1.000.000 event, khoảng 5 phút trên máy 8 CPU / 8 GB RAM
 make full
 ```
 
-Hoặc chạy trực tiếp:
+Lưu log của lần chạy đầy đủ:
 
 ```bash
-docker compose build pipeline
-docker compose run --rm pipeline ./src/run_pipeline.sh --events 1000000
+make full 2>&1 | tee docs/evidence/pipeline_full.log
 ```
 
-Các tham số hữu ích:
+> `make smoke` và `make full` **ghi đè** dữ liệu/KPI/biểu đồ hiện có trong
+> `data/analytics`, `data/processed` và `docs/figures`.
+
+Hoặc gọi trực tiếp wrapper để truyền tham số:
 
 ```bash
 # Chạy 5 triệu event
-docker compose run --rm pipeline ./src/run_pipeline.sh --events 5000000
+docker compose run --rm pipeline ./src/run_pipeline.sh \
+  --events 5000000 --users 50000 --products 5000 --days 30
 
 # Đổi cấu hình nhiễu dữ liệu
 docker compose run --rm pipeline ./src/run_pipeline.sh \
   --events 1000000 --dirty-rate 0.03 --duplicate-rate 0.01 --late-rate 0.03
 
 # Chỉ dựng lại biểu đồ/báo cáo từ KPI đã có
+make charts
+# tương đương:
 docker compose run --rm pipeline ./src/run_pipeline.sh \
   --skip-generate --skip-clean --skip-kpi
 ```
+
+Các tham số chính của `run_pipeline.sh`:
+
+| Tham số | Mặc định | Ý nghĩa |
+|---|---:|---|
+| `--events` | `1000000` | Số event cần sinh |
+| `--users` | `20000` | Số người dùng |
+| `--products` | `2000` | Số sản phẩm |
+| `--days` | `30` | Số ngày dữ liệu |
+| `--seed` | `42` | Seed tái lập |
+| `--dirty-rate` | `0.02` | Tỷ lệ dòng lỗi |
+| `--duplicate-rate` | `0.005` | Tỷ lệ dòng trùng |
+| `--late-rate` | `0.02` | Tỷ lệ event đến muộn |
+| `--skip-generate`, `--skip-clean`, `--skip-kpi` | — | Bỏ qua stage tương ứng |
+| `--skip-charts`, `--skip-report` | — | Bỏ qua stage tương ứng |
+
+Sau khi chạy, kiểm tra:
+
+```bash
+cat data/analytics/pipeline_run.json
+cat data/analytics/quality_metrics.json
+sed -n '1,80p' docs/ANALYTICS_RESULTS.md
+```
+
+### 3.3. Xem kết quả bằng UI (tùy chọn)
+
+UI là một Streamlit app **chỉ đọc** `data/analytics`, `docs/figures` và
+`docs/ANALYTICS_RESULTS.md`. UI không chạy Spark, không sửa dữ liệu và không
+nằm trong critical path của pipeline.
+
+```bash
+# Build image (nếu chưa) và chạy UI nền
+make ui
+
+# Mở trình duyệt
+open http://localhost:8501        # macOS
+# hoặc: xdg-open http://localhost:8501
+
+# Xem log
+make ui-logs
+
+# Dừng và xóa container UI
+make ui-stop
+```
+
+Nếu cổng `8501` bận:
+
+```bash
+UI_PORT=8601 make ui
+# mở http://localhost:8601
+```
+
+Chạy UI trực tiếp trên host (không qua Docker):
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-ui.txt
+streamlit run src/app.py
+```
+
+UI đọc dữ liệu tại thời điểm mở trang. Sau khi chạy lại `make full`/`make smoke`,
+bấm **Làm mới dữ liệu** trong sidebar để xóa cache và đọc kết quả mới.
 
 ---
 
@@ -176,6 +260,7 @@ Test bao gồm:
 - Không cho ghi đè output nếu thiếu `--overwrite`.
 - Spark validation chấp nhận purchase hợp lệ, loại null user, net amount âm,
   thiếu order id, status null; event muộn bị gắn cờ nhưng không bị loại.
+- UI Streamlit render được với dữ liệu KPI hiện có (bỏ qua nếu chưa cài Streamlit).
 
 ---
 
@@ -183,10 +268,11 @@ Test bao gồm:
 
 ```text
 .
-├── Dockerfile                  # Python 3.11 + OpenJDK 17 + PySpark
-├── docker-compose.yml          # service pipeline
-├── Makefile                    # build / test / smoke / full
-├── requirements.txt
+├── Dockerfile                  # Python 3.11 + OpenJDK 17 + PySpark + Streamlit
+├── docker-compose.yml          # service pipeline và ui
+├── Makefile                    # build / test / smoke / full / ui
+├── requirements.txt            # pipeline
+├── requirements-ui.txt         # Streamlit (tùy chọn)
 ├── src/
 │   ├── generate_events.py      # sinh dữ liệu theo phiên
 │   ├── schemas.py              # schema Spark
@@ -195,6 +281,7 @@ Test bao gồm:
 │   ├── spark_kpi.py            # Analytics
 │   ├── make_charts.py          # biểu đồ
 │   ├── build_report.py         # báo cáo Markdown
+│   ├── app.py                  # UI Streamlit chỉ đọc kết quả
 │   └── run_pipeline.sh         # orchestration
 ├── tests/
 ├── data/
@@ -221,7 +308,10 @@ Test bao gồm:
 - Chạy local mode trên một máy. Có thể chuyển sang Spark standalone/YARN/K8s
   mà không đổi logic KPI.
 - Có thể bổ sung Kafka + Structured Streaming để tính KPI gần thời gian thực.
-- Có thể bổ sung Superset/Grafana nếu chuyển scope sang Presentation.
+- UI Streamlit chỉ phục vụ xem kết quả batch. Nếu cần dashboard nhiều người dùng,
+  phân quyền hoặc alert, có thể thay bằng Superset/Grafana.
+- UI không nằm trong critical path: lỗi UI không ảnh hưởng pipeline, và pipeline
+  không phụ thuộc Streamlit.
 - Các KPI nâng cao như LTV, cohort retention, ROAS cần thêm dữ liệu chi phí
   marketing và lịch sử người dùng dài hạn.
 

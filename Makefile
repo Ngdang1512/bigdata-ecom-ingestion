@@ -1,4 +1,4 @@
-.PHONY: help build shell test smoke full charts clean-outputs
+.PHONY: help build shell test smoke full charts ui ui-logs ui-stop clean-outputs
 
 help:
 	@echo "make build         Build the Docker image"
@@ -7,6 +7,9 @@ help:
 	@echo "make full          Run the full 1,000,000-event pipeline"
 	@echo "make charts        Rebuild charts/report from existing KPI outputs"
 	@echo "make shell         Open a shell in the pipeline container"
+	@echo "make ui            Start the optional UI at http://localhost:8501"
+	@echo "make ui-logs       Follow UI container logs"
+	@echo "make ui-stop       Stop and remove the UI container"
 	@echo "make clean-outputs Remove generated data, charts and report"
 
 build:
@@ -29,6 +32,16 @@ full:
 charts:
 	docker compose run --rm pipeline ./src/run_pipeline.sh \
 		--skip-generate --skip-clean --skip-kpi
+
+ui:
+	docker compose up -d --build ui
+	@echo "UI đang chạy tại http://localhost:$${UI_PORT:-8501}"
+
+ui-logs:
+	docker compose logs -f ui
+
+ui-stop:
+	docker compose rm -sf ui
 
 clean-outputs:
 	rm -rf data/raw/events_raw data/processed/events_clean data/processed/rejected
