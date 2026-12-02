@@ -1,0 +1,10 @@
+metric,value
+bot_events,222039
+bot_sessions,7103
+bot_event_share,0.2276
+failed_events,1804
+failed_event_share,0.0018
+failed_purchase_gmv_vnd,1303544500.0
+late_events,16400
+late_event_share,0.0168
+avg_ingestion_delay_ms,219205.28

@@ -5,3 +5,18 @@ __pycache__/
 venv/
 .DS_Store
 Thumbs.db
+
+# Generated data (raw/processed are large, regenerate with make full)
+data/raw/
+data/processed/
+data/results/
+logs/
+
+# Spark/pytest local artifacts
+.pytest_cache/
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Local assignment document, not part of source code
+*.docx

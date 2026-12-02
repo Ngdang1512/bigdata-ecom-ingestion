@@ -1,104 +1,204 @@
-# Kịch bản demo và bằng chứng
+# Kịch bản demo và kiểm chứng
 
-## 1. Ba kịch bản tải
+## 1. Chuẩn bị
 
-| Kịch bản | Lệnh | Tốc độ | Mục đích chứng minh |
-|---|---|---|---|
-| `normal` | `--scenario normal --duration 30` | 100 evt/s | Luồng chạy ổn định, không mất gói |
-| `peak` | `--scenario peak --duration 30` | 200 evt/s | Tăng tải 2 lần, latency vẫn chấp nhận được |
-| `flash` | `--scenario flash --duration 20` | 200 → **500** evt/s trong giây thứ 6–13 | Flash sale burst + lập luận mở rộng partition |
+```bash
+# Kiểm tra Docker
+docker info --format 'CPUs={{.NCPU}} Mem={{.MemTotal}}'
 
-## 2. Trình tự chạy (Docker)
+# Build image
+make build
 
-```powershell
-cd D:\Code\DLL\ecom-ingestion
-
-docker compose up -d --wait kafka
-
-# Sinh dữ liệu mẫu nộp kèm repo
-docker compose --profile demo run --rm producer `
-  python src/data_generator.py --count 100 --scenario normal `
-  --out data/sample/sample_events.json
-
-# Kịch bản normal
-docker compose --profile demo run --rm producer `
-  python src/producer.py --scenario normal --duration 30
-docker compose --profile verify run --rm consumer `
-  python src/consumer_verify.py --scenario normal --duration 20
-
-# Kịch bản flash
-docker compose --profile demo run --rm producer `
-  python src/producer.py --scenario flash --duration 20
-docker compose --profile verify run --rm consumer `
-  python src/consumer_verify.py --scenario flash --duration 20
-
-# Gom báo cáo số liệu
-docker compose --profile demo run --rm producer python src/analyze_results.py
+# Kiểm tra phiên bản trong container
+docker compose run --rm pipeline bash -lc \
+  'python --version && java -version && python -c "import pyspark; print(pyspark.__version__)"'
 ```
 
-Xem nhanh topic bằng lệnh (chụp màn hình làm bằng chứng):
+Kỳ vọng: Python 3.11, OpenJDK 17, PySpark 3.5.1.
 
-```powershell
-docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh `
-  --bootstrap-server localhost:9092 --topic ecom.events.raw `
-  --from-beginning --max-messages 5
+---
+
+## 2. Kịch bản 1 — Unit test
+
+```bash
+make test
 ```
 
-## 3. Log mong đợi
-
-Producer (trích):
+Kỳ vọng:
 
 ```text
-INFO | START scenario=flash base_rate=200 duration=12s topic=ecom.events.raw
-INFO | sec=005 target=200 sent_sec=200 acked_total=1000 ack_p95_ms=19.3 loop_ms=20.1
-INFO | sec=006 target=500 sent_sec=500 acked_total=1500 ack_p95_ms=46.6 loop_ms=55.5
-INFO | DONE {"scenario": "flash", "sent": 4500, "acked": 4500, "achieved_rate": 374.5, "ack_p95_ms": 52.64}
+9 passed
 ```
 
-Consumer (trích):
+Test kiểm tra:
+
+- Generator đúng số event, có session, purchase sau checkout.
+- Có duplicate event_id và nhiều loại dirty.
+- CLI ghi Parquet + `generation_stats.json` + sample.
+- Không ghi đè output nếu thiếu `--overwrite`.
+- Spark validation: null user, net amount âm, thiếu order id, status null bị loại;
+  late event bị gắn cờ nhưng vẫn hợp lệ.
+
+---
+
+## 3. Kịch bản 2 — Smoke test 20.000 event
+
+```bash
+make smoke
+```
+
+Thời gian kỳ vọng: 1–3 phút.
+
+Kỳ vọng output:
 
 ```text
-INFO | DONE {"scenario":"flash","received":4500,"unique":4500,"duplicates":0,"missing":0,
-             "producer_to_broker_avg_ms":0.03,"producer_to_broker_p95_ms":0,
-             "replay_e2e_p95_ms":12856.28,
-             "event_types":{"view_product":2375,"checkout":394,"add_to_cart":741,"purchase":302,"search":688},
-             "statuses":{"success":4472,"failed":28},"bot_events":43}
+[1/5] Generating 20000 events...
+[2/5] Cleaning and validating with Spark...
+[3/5] Computing business KPIs with Spark SQL...
+[4/5] Rendering charts...
+[5/5] Building Markdown report...
+Pipeline finished in ...s.
 ```
 
-## 4. Bảng số liệu phải điền vào báo cáo
+Kiểm tra:
 
-Lấy từ `docs/RESULTS.md` sau khi chạy `analyze_results.py`:
+```bash
+ls data/analytics
+ls docs/figures
+head -30 docs/ANALYTICS_RESULTS.md
+```
 
-| Kịch bản | Target (evt/s) | Đạt được (evt/s) | Ack p95 (ms) | Nhận được | Thiếu seq | Trùng seq | Producer→Broker p95 (ms) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| normal | 100 | … | … | … | 0 | 0 | … |
-| peak | 200 | … | … | … | 0 | 0 | … |
-| flash | 200→500 | … | … | … | 0 | 0 | … |
+Số dòng kỳ vọng:
 
-> `replay_e2e_*` trong file JSON không đưa vào bảng vì consumer chạy sau producer nên con chứa thời gian chờ. Muốn đo E2E thật, chạy consumer song song với producer.
+- `raw_rows` = 20.000.
+- `duplicate_rows_removed` > 0.
+- `rejected_rows` > 0.
+- `clean_rows` = raw − duplicate − rejected.
+- Có đủ 14 file PNG.
 
-## 5. Danh sách bằng chứng cần chụp
+---
 
-1. `docker compose ps` — Kafka ở trạng thái **healthy**.
-2. Log producer kịch bản `flash` (thấy dòng `target=500`).
-3. Log consumer có `"missing": 0, "duplicates": 0`.
-4. 5 dòng JSON từ `kafka-console-consumer`.
-5. File `data/sample/sample_events.json` (100 dòng).
-6. `docs/RESULTS.md` + (nếu cài matplotlib) `docs/throughput.png`.
+## 4. Kịch bản 3 — Full 1.000.000 event
 
-## 6. Cách lập luận khả năng mở rộng (1,5 điểm)
+```bash
+make full
+```
 
-- Topic có **6 partitions**, key = `user_id` → các user khác nhau phân tán đều.
-- Khi tải tăng 100 → 500 evt/s, chỉ cần tăng số consumer trong cùng `group_id`; không đổi code producer.
-- Thí nghiệm so sánh ack p95 / Producer→Broker p95 giữa `normal` và `flash`: nếu tăng < 2 lần trong khi tải tăng 2,5 lần → chứng tỏ Kafka đệm tốt.
-- Volume 17,3 triệu bản ghi/ngày → bắt buộc cần lưu trữ phân vùng ở nhóm sau (`Ingestion → Storage`).
+Thời gian kỳ vọng: 5–15 phút tùy máy.
 
-## 7. Sự cố thường gặp
+Kiểm tra:
 
-| Lỗi | Nguyên nhân | Fix |
+```bash
+python - <<'PY'
+import json
+m = json.load(open('data/raw/generation_stats.json'))
+q = json.load(open('data/analytics/quality_metrics.json'))
+k = json.load(open('data/analytics/kpi_summary.json'))
+print('generated', m['events'], 'events')
+print('raw', q['raw_rows'], 'clean', q['clean_rows'], 'rejected', q['rejected_rows'])
+print('sessions', k['sessions'], 'orders', k['orders'], 'GMV', k['gmv_vnd'])
+print('throughput', m['events_per_second'], 'events/s')
+PY
+```
+
+Kỳ vọng:
+
+- `generated = 1.000.000`.
+- `clean_rows` xấp xỉ 97–98% raw.
+- `orders > 0`, `gmv_vnd > 0`.
+- Có dữ liệu partition theo ngày.
+
+---
+
+## 5. Kịch bản 4 — Tăng nhiễu dữ liệu
+
+Mục tiêu: chứng minh pipeline không "hard-code" tỷ lệ lỗi.
+
+```bash
+docker compose run --rm pipeline ./src/run_pipeline.sh \
+  --events 200000 --users 5000 --products 500 --days 10 \
+  --dirty-rate 0.10 --duplicate-rate 0.02 --late-rate 0.05
+```
+
+Kỳ vọng:
+
+- Số dòng rejected tăng mạnh.
+- `rejection_by_reason` có đủ các nhóm lỗi.
+- KPI vẫn chạy, không crash.
+- Biểu đồ chất lượng thay đổi tương ứng.
+
+Dùng kết quả này để so sánh trong phần thực nghiệm.
+
+---
+
+## 6. Kịch bản 5 — Scale lên 5 triệu event (tùy chọn)
+
+```bash
+docker compose run --rm pipeline ./src/run_pipeline.sh \
+  --events 5000000 --users 50000 --products 5000 --days 60
+```
+
+Lưu ý:
+
+- Cần ít nhất 8 GB RAM cho Docker, nên tăng `SPARK_DRIVER_MEMORY=4g` nếu máy đủ RAM.
+- Thời gian có thể 20–40 phút.
+- Ghi lại thời gian và kích thước dữ liệu để so sánh scale.
+
+```bash
+SPARK_DRIVER_MEMORY=4g docker compose run --rm pipeline \
+  ./src/run_pipeline.sh --events 5000000
+```
+
+---
+
+## 7. Kịch bản demo thuyết trình (5–7 phút)
+
+1. **Mở README** (30 giây): nêu scope Processing → Analytics và kiến trúc.
+2. **Chạy smoke** (1–2 phút) hoặc dùng kết quả full đã có.
+3. **Chỉ vào log**:
+   - Số event sinh.
+   - Dedup.
+   - Rejected.
+   - Clean.
+4. **Mở `data/analytics/funnel.csv`**: giải thích phễu.
+5. **Mở `kpi_summary.json`**: GMV, AOV, conversion, abandonment.
+6. **Mở 3 biểu đồ**: phễu, GMV ngành hàng, chất lượng dữ liệu.
+7. **Mở `docs/ANALYTICS_RESULTS.md`**: báo cáo tự sinh.
+8. **Mở `data/processed/rejected`**: chứng minh dòng lỗi được tách riêng.
+9. **Nêu scale**: 1M hiện tại, 5M chỉ đổi tham số; local mode → cluster không đổi logic.
+
+---
+
+## 8. Bằng chứng cần lưu
+
+| Bằng chứng | Đường dẫn |
+|---|---|
+| Ảnh terminal chạy full | `docs/evidence/terminal_full.png` (tự chụp) |
+| Log pipeline | lưu output terminal vào `docs/evidence/pipeline_full.log` |
+| KPI | `data/analytics/kpi_summary.json` |
+| Chất lượng | `data/analytics/quality_metrics.json` |
+| Dữ liệu mẫu | `data/sample/sample_events.json` |
+| Biểu đồ | `docs/figures/*.png` |
+| Báo cáo | `docs/ANALYTICS_RESULTS.md` |
+| Test | output `make test` |
+
+Gợi ý lưu log:
+
+```bash
+mkdir -p docs/evidence
+make full 2>&1 | tee docs/evidence/pipeline_full.log
+```
+
+---
+
+## 9. Xử lý sự cố
+
+| Lỗi | Nguyên nhân | Cách xử lý |
 |---|---|---|
-| `NoBrokersAvailable` | Dùng nhầm địa chỉ | Trong container: `kafka:9094`; trên host: `localhost:9092` |
-| Consumer nhận 0 bản ghi | Topic chưa có data hoặc lọc sai `scenario` | Chạy producer trước; kiểm tra `--scenario` ở cả 2 lệnh phải giống nhau |
-| `docker compose run` lỗi profile | Thiếu `--profile` | Thêm `--profile demo` hoặc `--profile verify` |
-| Log ghi đè khi chạy lại | `FileHandler(mode="w")` | Đây là cố ý: mỗi kịch bản một file, chạy lại sẽ ghi mới |
-| Chạy lại cùng kịch bản bị báo `duplicates > 0` | `EventGenerator` khởi tạo lại `seq = 1` trong khi topic còn bản ghi cũ | Chạy `docker compose down -v` rồi làm lại từ bước 1, hoặc đổi `--seed` khác |
+| `Package openjdk-17-jre-headless has no installation candidate` | Base image Debian mới | Dùng `python:3.11-slim-bookworm` (đã pin trong Dockerfile) |
+| `Object of type date is not JSON serializable` | Cột `dt` kiểu date | Đã chuyển `str()` trong `spark_kpi.py` |
+| Spark chậm/OOM | Driver memory thấp | Tăng `SPARK_DRIVER_MEMORY=4g`, giảm shuffle partitions nếu cần |
+| Output cũ lẫn dữ liệu mới | Chưa xóa thư mục | Pipeline tự xóa `data/raw/events_raw`; generator có `--overwrite` |
+| Docker hết RAM | 1M event + cache | Tăng RAM Docker lên 8–10 GB, đóng ứng dụng khác |
+| Report thiếu biểu đồ | Chưa chạy `make_charts` | Chạy `run_pipeline.sh --skip-generate --skip-clean --skip-kpi` |
+| Test import lỗi | Chạy sai working dir | Dùng `make test` hoặc `docker compose run --rm pipeline pytest -q` |

@@ -1,233 +1,234 @@
-<div align="center">
+# Phân tích dữ liệu lớn cho thương mại điện tử
 
-# 🛒 Big Data — TMĐT Ingestion
+**Pipeline batch: Processing → Analytics bằng PySpark**
 
-**Sự kiện hành vi + giao dịch thương mại điện tử → Kafka → Consumer tự kiểm chứng.**
+Đồ án tập trung vào giai đoạn **Processing → Analytics** của quy trình xử lý dữ liệu lớn:
+làm sạch dữ liệu hành vi thương mại điện tử ở quy mô lớn, lưu trữ dạng Parquet,
+tính KPI bằng Spark SQL và trình bày kết quả dưới dạng bảng, biểu đồ, báo cáo.
 
-> Không có web app. Có một pipeline streaming chạy thật bằng Docker, kèm log chứng minh **4500/4500 bản ghi, không thiếu, không trùng**.
-
-![Python](https://img.shields.io/badge/Python-3.11-blue?style=flat-square)
-![Kafka](https://img.shields.io/badge/Kafka-3.9.0%20KRaft-231F20?style=flat-square)
-![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square)
-![Scope](https://img.shields.io/badge/scope-Sources%20%E2%86%92%20Ingestion-F59E0B?style=flat-square)
-![Data](https://img.shields.io/badge/data-synthetic-6B7280?style=flat-square)
-![Report](https://img.shields.io/badge/report-PDF-7C3AED?style=flat-square)
-
-[Repo private](https://github.com/Ngdang1512/bigdata-ecom-ingestion) · [Kết quả](docs/RESULTS.md) · [Kịch bản demo](docs/DEMO_SCENARIOS.md) · [Dàn ý báo cáo](docs/REPORT_OUTLINE.md)
-
-</div>
+> Hệ thống **không** dùng Kafka trong critical path và **không** làm dashboard.
+> Phần Sources → Ingestion cũ được giữ nguyên trên branch `legacy-ingestion`.
+> Lý do chọn scope này: phù hợp trọng tâm xử lý dữ liệu lớn, có thể chứng minh
+> bằng thời gian xử lý, số dòng trước/sau làm sạch và KPI có ý nghĩa nghiệp vụ.
 
 ---
 
-## ⚡ Nếu bạn chỉ có 60 giây
-
-Không cần cài Python. Chỉ cần Docker Desktop đang chạy.
-
-```powershell
-git clone https://github.com/Ngdang1512/bigdata-ecom-ingestion.git
-cd bigdata-ecom-ingestion
-
-docker compose up -d --wait kafka
-docker compose --profile demo run --rm producer `
-  python src/producer.py --scenario flash --duration 12
-docker compose --profile verify run --rm consumer `
-  python src/consumer_verify.py --scenario flash --duration 12
-docker compose --profile demo run --rm producer python src/analyze_results.py
-```
-
-Log bạn sẽ thấy dạng như sau:
-
-```text
-sec=012 target=500 sent_sec=500 acked_total=4500 ack_p95_ms=52.6
-DONE {"scenario":"flash","sent":4500,"acked":4500,"achieved_rate":374.5,"ack_p95_ms":52.64}
-DONE {"scenario":"flash","received":4500,"duplicates":0,"missing":0}
-```
-
-Xem bảng tổng hợp tại [`docs/RESULTS.md`](docs/RESULTS.md).
-
----
-
-## 📊 Kết quả nổi bật
-
-| Kịch bản | Target | Thực đạt | Ack p95 | Nhận được | Thiếu `seq` | Trùng `seq` |
-|---|---:|---:|---:|---:|---:|---:|
-| normal | 100 evt/s | 99.9 evt/s | 42.69 ms | 800 | **0** | **0** |
-| peak | 200 evt/s | 199.7 evt/s | 20.56 ms | 1600 | **0** | **0** |
-| **flash** | **200 → 500 evt/s** | **374.5 evt/s** | **52.64 ms** | **4500** | **0** | **0** |
-
-> `374.5 evt/s` là tốc độ trung bình của cả 12 giây; burst thật là **500 evt/s** trong 7 giây cuối. Dù tăng 2,5 lần, ack p95 chỉ đi từ ~20 ms lên ~53 ms.
-
-**Big Data trong một dòng:** `Velocity` 100 → 500 evt/s · `Volume` ~17,3 triệu bản ghi/ngày · `Veracity` có `is_bot` và `status=failed`.
-
----
-
-## 🧠 Hệ thống làm gì?
+## 1. Kiến trúc
 
 ```mermaid
 flowchart LR
-    A["data_generator.py<br/>Sự kiện synthetic<br/>có seq tăng dần"] --> B["producer.py<br/>key = user_id<br/>acks=all · retries=3"]
-    B --> C[("Kafka 3.9.0 · KRaft<br/>ecom.events.raw<br/>6 partitions")]
-    C --> D["consumer_verify.py<br/>earliest + group mới<br/>missing / duplicates / latency"]
-    C -.-> E[("Nhóm Storage<br/>ngoài phạm vi")]
-    D --> F["logs/ · data/results/"]
-    F --> G["docs/RESULTS.md"]
-
-    style C fill:#F59E0B,stroke:#B45309,color:#1F2937
-    style D fill:#DBEAFE,stroke:#1D4ED8,color:#1F2937
-    style G fill:#DCFCE7,stroke:#15803D,color:#1F2937
+    A[Python event generator] -->|Parquet thô| B[(data/raw/events_raw)]
+    B --> C[PySpark: dedup + validate + chuẩn hóa]
+    C -->|Parquet sạch, partition theo dt| D[(data/processed/events_clean)]
+    C -->|Dòng lỗi + lý do| E[(data/processed/rejected)]
+    D --> F[Spark SQL: funnel, GMV, AOV, conversion, abandonment]
+    F --> G[CSV/JSON KPI]
+    G --> H[matplotlib]
+    H --> I[docs/figures/*.png]
+    G --> J[Markdown report builder]
+    I --> J
+    J --> K[docs/ANALYTICS_RESULTS.md]
 ```
 
-### Vì sao thiết kế thế này?
-
-- **`key = user_id`** → mọi sự kiện của cùng một user đi vào cùng partition, giữ thứ tự per-user.
-- **6 partitions** → có thể tăng số consumer song song khi tải tăng.
-- **`acks=all` + `retries=3`** → broker xác nhận đã ghi mới coi là gửi thành công.
-- **`seq` tăng dần** → consumer phát hiện thiếu/trùng mà không cần lưu thêm state phức tạp.
-- **Consumer đọc từ `earliest`** → kiểm chứng lại toàn bộ luồng đã gửi, kể cả chạy sau producer.
-
-Ranh giới: nhóm chỉ làm `Sources → Ingestion`. Không lưu Data Lake, không dashboard, không phân tích ML — xem [Data contract](docs/DATA_CONTRACT.md).
-
----
-
-## 📁 Cấu trúc repo
-
-<details>
-<summary>Bấm để mở cây thư mục</summary>
-
-```text
-ecom-ingestion/
-├─ README.md                  # trang bạn đang đọc
-├─ docker-compose.yml         # kafka + producer + consumer (2 profile: demo, verify)
-├─ Dockerfile.python          # Python 3.11 + kafka-python 2.0.2
-├─ requirements.txt
-├─ src/
-│  ├─ data_generator.py       # sinh clickstream/giao dịch mô phỏng, có seq
-│  ├─ producer.py             # gửi Kafka, log throughput + ack p95
-│  ├─ consumer_verify.py      # earliest, đếm thiếu/trùng, đo latency
-│  └─ analyze_results.py      # gom JSON -> docs/RESULTS.md
-├─ data/
-│  ├─ results/                # producer_<scenario>.json, consumer_<scenario>.json
-│  └─ sample/                 # 100 bản ghi mẫu để nộp kèm
-├─ logs/                      # producer_<scenario>.log, consumer_<scenario>.log
-└─ docs/
-   ├─ DATA_CONTRACT.md        # input/output/schema/5V
-   ├─ DEMO_SCENARIOS.md       # 3 kịch bản tải + lệnh chạy
-   ├─ RESULTS.md              # bảng số liệu thực nghiệm
-   ├─ REPORT_OUTLINE.md       # dàn ý báo cáo PDF 9 mục
-   └─ ASSIGNMENT.md           # phân công + khai báo AI
-```
-
-</details>
-
----
-
-## 🔁 Chạy lại từ đầu (để số liệu sạch)
-
-`seq` bắt đầu từ `1` mỗi lần producer chạy, nên nếu topic cũ vẫn còn thì consumer sẽ báo trùng. Xóa volume Kafka trước khi demo lại:
-
-```powershell
-docker compose down -v
-
-docker compose up -d --wait kafka
-docker compose --profile demo run --rm producer `
-  python src/producer.py --scenario normal --duration 8
-docker compose --profile demo run --rm producer `
-  python src/producer.py --scenario peak --duration 8
-docker compose --profile demo run --rm producer `
-  python src/producer.py --scenario flash --duration 12
-
-docker compose --profile verify run --rm consumer `
-  python src/consumer_verify.py --scenario normal --duration 8
-docker compose --profile verify run --rm consumer `
-  python src/consumer_verify.py --scenario peak --duration 8
-docker compose --profile verify run --rm consumer `
-  python src/consumer_verify.py --scenario flash --duration 12
-
-docker compose --profile demo run --rm producer python src/analyze_results.py
-```
-
-Xem bản ghi thô trong topic:
-
-```powershell
-docker compose exec kafka kafka-console-consumer.sh `
-  --bootstrap-server localhost:9092 `
-  --topic ecom.events.raw --from-beginning --max-messages 3
-```
-
----
-
-## 🧾 Bằng chứng có sẵn
-
-| Loại | File |
-|---|---|
-| Log producer flash | [`logs/producer_flash.log`](logs/producer_flash.log) |
-| Log consumer flash | [`logs/consumer_flash.log`](logs/consumer_flash.log) |
-| Số liệu producer/consumer | [`data/results/`](data/results/) |
-| Bảng tổng hợp | [`docs/RESULTS.md`](docs/RESULTS.md) |
-| 100 bản ghi mẫu | [`data/sample/sample_events.json`](data/sample/sample_events.json) |
-
-Đoạn log thật (`flash`):
-
-```text
-2026-11-24 16:12:55,165 | INFO | DONE {"scenario": "flash", "topic": "ecom.events.raw",
-"duration_s": 12.02, "sent": 4500, "acked": 4500,
-"achieved_rate": 374.5, "ack_avg_ms": 30.94, "ack_p95_ms": 52.64}
-```
-
-Consumer sau khi đọc lại từ đầu:
-
-```text
-"received": 4500, "unique": 4500, "duplicates": 0, "missing": 0
-```
-
----
-
-## 🛠️ Xử lý sự cố
-
-<details>
-<summary>Bấm để xem bảng troubleshoot</summary>
-
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Tầng | Thành phần | Vai trò |
 |---|---|---|
-| `NoBrokersAvailable` trong container | Dùng nhầm host | Trong compose đã set `kafka:9094`; trên host dùng `localhost:9092` |
-| `docker compose run` báo lỗi profile | Service nằm sau profile | Thêm `--profile demo` hoặc `--profile verify` |
-| Kafka chưa sẵn | Healthcheck chưa xong | `docker compose up -d --wait kafka`, kiểm tra `docker compose ps` |
-| Consumer lẫn cả 3 kịch bản | Chưa lọc scenario | Code đã lọc theo field `scenario`; mỗi lần chạy dùng `group_id` mới |
-| `duplicates > 0` | Chạy lại kịch bản cũ, `seq` lặp | `docker compose down -v` rồi chạy lại, hoặc đổi `--seed` |
-| Lỗi `kafka.vendor.six.moves` | Python 3.12 không tương thích `kafka-python` | Dùng image `python:3.11-slim` có sẵn trong `Dockerfile.python` |
+| Source | `src/generate_events.py` | Sinh event theo phiên, có bot, dòng lỗi, dòng trùng, event đến muộn |
+| Storage | Parquet + Snappy | Lưu raw và clean; clean partition theo ngày `dt` |
+| Processing | PySpark 3.5.1 | Dedup, validate, tính timestamp/amount, tách rejected |
+| Analytics | Spark SQL | Tính phễu, GMV, AOV, conversion, bỏ giỏ, mua lại, KPI theo chiều |
+| Presentation | matplotlib + Markdown | Biểu đồ PNG và báo cáo tự sinh, không chỉnh tay số liệu |
 
-</details>
+Chi tiết schema và quy tắc dữ liệu: [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md).
 
-<details>
-<summary>Chạy bằng Python local (nếu bạn đã cài Python 3.11)</summary>
+---
 
-```powershell
-pip install -r requirements.txt
-docker compose up -d --wait kafka
+## 2. Vì sao bài toán cần Big Data?
 
-python src/producer.py --scenario normal --duration 30
-python src/consumer_verify.py --scenario normal --duration 20
-python src/analyze_results.py
+Cấu hình mặc định sinh **1.000.000 event**, 20.000 người dùng, 2.000 sản phẩm
+trong 30 ngày. Có thể tăng lên 5 triệu event chỉ bằng một tham số.
+
+| Đặc trưng | Bằng chứng |
+|---|---|
+| **Volume** | 1–5 triệu event; raw Parquet ~30 MB và clean Parquet ~64 MB ở mức 1 triệu event, tăng theo số event |
+| **Velocity** | Generator đạt ~7.215 event/giây ở lần đo 1 triệu event; pipeline xử lý theo batch song song |
+| **Variety** | Nhiều loại event, nhiều chiều: người dùng, phiên, sản phẩm, thiết bị, thành phố, kênh, thanh toán |
+| **Veracity** | 2% dòng lỗi, 0,5% trùng, 2% event muộn, bot, failed payment |
+| **Value** | KPI phục vụ quyết định: GMV, AOV, conversion, bỏ giỏ, mua lại, hiệu quả kênh |
+
+Điểm quan trọng: dữ liệu được xử lý bằng **Spark**, không phải đọc một file nhỏ
+bằng pandas. Các phép `groupBy`, `join`, `countDistinct`, `percentile_approx`
+được thực hiện phân tán trên DataFrame.
+
+### Kết quả đo trên 1.000.000 event
+
+| Chỉ số | Kết quả |
+|---|---|
+| Dòng thô → dòng sạch | 1.000.000 → **975.370** (97,54%) |
+| Dòng trùng bị loại | 4.950 (0,50%) |
+| Dòng không hợp lệ | 19.680 (1,98%) |
+| Đơn hàng thành công | 12.702 |
+| GMV | **24.555.906.745 ₫** |
+| AOV | 1.933.232 ₫ |
+| Tỷ lệ chuyển đổi theo phiên | 9,94% |
+| Tỷ lệ bỏ giỏ | 63,4% |
+| Tỷ lệ mua lại | 31,34% |
+| Tỷ trọng event bot | 22,76% |
+| Tỷ lệ event đến muộn | 1,68% |
+
+Thời gian từng stage, kích thước dữ liệu và bảng KPI đầy đủ nằm trong
+[`docs/RESULTS.md`](docs/RESULTS.md). Báo cáo tự sinh:
+[`docs/ANALYTICS_RESULTS.md`](docs/ANALYTICS_RESULTS.md).
+
+---
+
+## 3. Chạy nhanh
+
+### Yêu cầu
+
+- Docker Desktop, cấp tối thiểu **8 GB RAM** cho Docker.
+- Không cần cài Java/PySpark trên máy host: image dùng Python 3.11 + OpenJDK 17.
+
+### Lệnh
+
+```bash
+# 1) Build image
+make build
+
+# 2) Smoke test 20.000 event, khoảng 1–2 phút
+make smoke
+
+# 3) Chạy đầy đủ 1.000.000 event
+make full
 ```
 
-</details>
+Hoặc chạy trực tiếp:
+
+```bash
+docker compose build pipeline
+docker compose run --rm pipeline ./src/run_pipeline.sh --events 1000000
+```
+
+Các tham số hữu ích:
+
+```bash
+# Chạy 5 triệu event
+docker compose run --rm pipeline ./src/run_pipeline.sh --events 5000000
+
+# Đổi cấu hình nhiễu dữ liệu
+docker compose run --rm pipeline ./src/run_pipeline.sh \
+  --events 1000000 --dirty-rate 0.03 --duplicate-rate 0.01 --late-rate 0.03
+
+# Chỉ dựng lại biểu đồ/báo cáo từ KPI đã có
+docker compose run --rm pipeline ./src/run_pipeline.sh \
+  --skip-generate --skip-clean --skip-kpi
+```
 
 ---
 
-## 🎓 Ghi chú học thuật
+## 4. KPI được tính
 
-- Đây là đồ án **Nhập môn Dữ liệu lớn**, phạm vi `Sources → Ingestion`.
-- Dữ liệu hoàn toàn **synthetic**; không dùng thông tin người dùng thật.
-- Báo cáo nộp là **PDF**, không phải Word. Xem [`REPORT_OUTLINE.md`](docs/REPORT_OUTLINE.md).
-- Phần phân công và khai báo AI tại [`ASSIGNMENT.md`](docs/ASSIGNMENT.md).
-- Giải thích khi thuyết trình: **không có thuật toán ML**; cơ chế chính là phân vùng theo key, ack/retry và kiểm chứng mất gói bằng `seq`.
+| Nhóm | KPI |
+|---|---|
+| Tổng quan | Event sạch, event nghiệp vụ (không bot), người dùng, phiên, đơn, GMV, AOV, GMV/người dùng |
+| Phễu | Số phiên theo `view → add_to_cart → checkout → purchase`, tỷ lệ từng bước |
+| Chuyển đổi | Conversion theo phiên, theo thiết bị, theo loại người dùng |
+| Giỏ hàng | Tỷ lệ bỏ giỏ tổng thể và theo thiết bị/thành phố/loại người dùng |
+| Doanh thu | GMV theo ngành hàng, thành phố, thiết bị, kênh truy cập, phương thức thanh toán; top sản phẩm |
+| Hành vi | Độ dài phiên P50/P95, phân bố độ dài phiên, event/phiên |
+| Chất lượng | Tỷ lệ loại, lý do loại, bot, failed event, event đến muộn |
+| Thời gian | Lưu lượng và GMV theo ngày, theo giờ; tỷ lệ event muộn theo ngày |
+
+Định nghĩa chi tiết nằm trong [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md).
 
 ---
 
-<div align="center">
+## 5. Kết quả đầu ra
 
-**Python + Kafka + Docker · made for a 3-member Big Data team**
+| Đường dẫn | Nội dung |
+|---|---|
+| `data/raw/events_raw/` | Event thô dạng Parquet |
+| `data/raw/generation_stats.json` | Số event, phân bố event type, số dòng nhiễu đã inject |
+| `data/processed/events_clean/` | Dữ liệu sạch, partition theo `dt` |
+| `data/processed/rejected/` | Dòng bị loại kèm `rejection_reason` |
+| `data/analytics/quality_metrics.json` | Thống kê chất lượng dữ liệu |
+| `data/analytics/kpi_summary.json` | KPI tổng quan |
+| `data/analytics/*.csv` | Funnel, doanh thu theo chiều, top sản phẩm, bỏ giỏ, độ dài phiên... |
+| `docs/figures/*.png` | 14 biểu đồ dùng trong báo cáo |
+| `docs/ANALYTICS_RESULTS.md` | Báo cáo kết quả tự sinh từ số liệu |
 
-[⬆ Về đầu](#-big-data--tmdt-ingestion)
+Báo cáo kết quả đầy đủ: [`docs/ANALYTICS_RESULTS.md`](docs/ANALYTICS_RESULTS.md).
 
-</div>
+---
+
+## 6. Kiểm thử
+
+```bash
+make test
+# hoặc
+docker compose run --rm pipeline pytest -q
+```
+
+Test bao gồm:
+
+- Generator trả đúng số event, có session, có purchase sau checkout.
+- Generator inject được dòng trùng và nhiều loại dòng lỗi.
+- CLI ghi Parquet, file thống kê và sample đúng.
+- Không cho ghi đè output nếu thiếu `--overwrite`.
+- Spark validation chấp nhận purchase hợp lệ, loại null user, net amount âm,
+  thiếu order id, status null; event muộn bị gắn cờ nhưng không bị loại.
+
+---
+
+## 7. Cấu trúc repo
+
+```text
+.
+├── Dockerfile                  # Python 3.11 + OpenJDK 17 + PySpark
+├── docker-compose.yml          # service pipeline
+├── Makefile                    # build / test / smoke / full
+├── requirements.txt
+├── src/
+│   ├── generate_events.py      # sinh dữ liệu theo phiên
+│   ├── schemas.py              # schema Spark
+│   ├── spark_common.py         # SparkSession local
+│   ├── spark_clean.py          # Processing
+│   ├── spark_kpi.py            # Analytics
+│   ├── make_charts.py          # biểu đồ
+│   ├── build_report.py         # báo cáo Markdown
+│   └── run_pipeline.sh         # orchestration
+├── tests/
+├── data/
+│   ├── raw/
+│   ├── processed/
+│   ├── analytics/
+│   └── sample/
+└── docs/
+    ├── DATA_CONTRACT.md
+    ├── REPORT_OUTLINE.md
+    ├── DEMO_SCENARIOS.md
+    ├── ASSIGNMENT.md
+    ├── RESULTS.md
+    ├── ANALYTICS_RESULTS.md
+    └── figures/
+```
+
+---
+
+## 8. Giới hạn và hướng mở rộng
+
+- Dữ liệu là **synthetic** có kiểm soát phân phối; dùng để chứng minh pipeline,
+  không đại diện cho một doanh nghiệp thật.
+- Chạy local mode trên một máy. Có thể chuyển sang Spark standalone/YARN/K8s
+  mà không đổi logic KPI.
+- Có thể bổ sung Kafka + Structured Streaming để tính KPI gần thời gian thực.
+- Có thể bổ sung Superset/Grafana nếu chuyển scope sang Presentation.
+- Các KPI nâng cao như LTV, cohort retention, ROAS cần thêm dữ liệu chi phí
+  marketing và lịch sử người dùng dài hạn.
+
+---
+
+## 9. Ghi chú về repo cũ
+
+Hệ thống Sources → Ingestion cũ (Kafka producer/consumer, log ingestion) được
+giữ nguyên trên branch `legacy-ingestion`. Branch hiện tại chỉ chứa pipeline
+Processing → Analytics mới.

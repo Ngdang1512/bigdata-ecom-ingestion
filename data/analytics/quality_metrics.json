@@ -1,0 +1,104 @@
+{
+  "raw_rows": 1000000,
+  "duplicate_rows_removed": 4950,
+  "deduplicated_rows": 995050,
+  "rejected_rows": 19680,
+  "clean_rows": 975370,
+  "rejection_rate": 0.019778,
+  "duplicate_rate": 0.00495,
+  "rejection_by_reason": {
+    "invalid_event_type": 2386,
+    "invalid_price": 2891,
+    "missing_product": 2741,
+    "invalid_time": 3031,
+    "negative_net_amount": 2678,
+    "null_user": 3661,
+    "invalid_quantity": 2292
+  },
+  "quality_flags": {
+    "bad_event_id": 0,
+    "bad_user": 3661,
+    "bad_event_type": 2386,
+    "bad_price": 2891,
+    "bad_quantity": 2292,
+    "bad_time": 3031,
+    "bad_product": 2741,
+    "bad_amount": 5569,
+    "bad_status": 0,
+    "bad_order": 0
+  },
+  "clean_event_types": {
+    "checkout": 18532,
+    "add_to_cart": 44449,
+    "search": 46580,
+    "purchase": 17307,
+    "remove_from_cart": 2772,
+    "view_product": 845730
+  },
+  "clean_statuses": {
+    "success": 973566,
+    "failed": 1804
+  },
+  "clean_bot_events": 222039,
+  "clean_bot_rate": 0.227646,
+  "clean_failed_events": 1804,
+  "clean_failed_rate": 0.00185,
+  "clean_late_events": 16400,
+  "clean_late_rate": 0.016814,
+  "distinct_users": 19454,
+  "distinct_sessions": 134865,
+  "distinct_orders": 12702,
+  "event_time_min": "2026-11-01 00:02:06",
+  "event_time_max": "2026-12-01 00:13:42",
+  "avg_ingestion_delay_ms": 219205.28,
+  "injected_dirty_reasons": {
+    "bad_event_type": 2386,
+    "future_time": 3031,
+    "duplicate_event_id": 4950,
+    "negative_price": 3035,
+    "missing_product": 2892,
+    "null_user": 3661,
+    "negative_net_amount": 2814,
+    "zero_quantity": 2418
+  },
+  "generation": {
+    "events": 1000000,
+    "users": 20000,
+    "products": 1998,
+    "days": 30,
+    "start_date": "2026-11-01",
+    "seed": 42,
+    "format": "parquet",
+    "output_dir": "data/raw/events_raw",
+    "parts": 5,
+    "elapsed_s": 138.6,
+    "events_per_second": 7214.8,
+    "event_types": {
+      "search": 47100,
+      "view_product": 865575,
+      "add_to_cart": 45435,
+      "checkout": 18978,
+      "purchase": 17708,
+      "remove_from_cart": 2818,
+      "unknown_event": 2386
+    },
+    "dirty_injected": {
+      "duplicate_event_id": 4950,
+      "zero_quantity": 2418,
+      "negative_net_amount": 2814,
+      "null_user": 3661,
+      "missing_product": 2892,
+      "negative_price": 3035,
+      "future_time": 3031,
+      "bad_event_type": 2386
+    },
+    "bot_events": 227710,
+    "failed_events": 1850,
+    "config": {
+      "dirty_rate": 0.02,
+      "duplicate_rate": 0.005,
+      "late_rate": 0.02,
+      "failed_rate": 0.05
+    }
+  }
+}

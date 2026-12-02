@@ -1,113 +1,250 @@
-# Data contract — Sources → Ingestion (TMĐT)
+# Data contract — Processing → Analytics
 
-## 1. Ranh giới phụ trách (Yêu cầu 5.1)
+## 1. Ranh giới trách nhiệm (Yêu cầu 5.1)
 
-- **Bắt đầu:** trước lời gọi `producer.send()` trong `src/producer.py`.
-- **Kết thúc:** sau khi broker trả ack cho bản ghi (topic `ecom.events.raw`).
-- **Không làm:** lưu Data Lake, làm sạch/tổng hợp, dashboard. Đây là việc của nhóm `Ingestion → Storage` và các nhóm sau.
-- **Quan hệ với nhóm sau:** nhóm Storage đọc `ecom.events.raw`; khóa phân vùng là `user_id`, giá trị là JSON theo schema dưới đây.
+- **Bắt đầu:** file Parquet thô tại `data/raw/events_raw/`, do generator hoặc hệ thống
+  ingestion trước đó bàn giao.
+- **Kết thúc:** các bảng KPI trong `data/analytics/`, biểu đồ trong `docs/figures/`
+  và báo cáo `docs/ANALYTICS_RESULTS.md`.
+- **Không phụ trách:** thu thập dữ liệu từ web/app, Kafka, dashboard tương tác.
+  Các phần đó thuộc Sources → Ingestion và Presentation.
+- **Quan hệ với giai đoạn trước:** chỉ cần bên trước cung cấp đúng schema event thô.
+  Nếu thay generator bằng Kafka/CDC/API, `spark_clean.py` không phải sửa logic.
+- **Quan hệ với giai đoạn sau:** bên sau có thể đọc `events_clean/` hoặc các file KPI
+  để làm dashboard, cảnh báo, hoặc mô hình dự báo.
+
+---
 
 ## 2. Input (Yêu cầu 5.3)
 
-| Thuộc tính | Mô tả |
+| Thuộc tính | Giá trị |
 |---|---|
-| Nguồn | `src/data_generator.py` — 50 phiên người dùng giả lập, 4 danh mục, 12 sản phẩm |
-| Cách thu | Producer Python đẩy qua Kafka, key = `user_id` |
-| Định dạng | JSON (UTF-8), mỗi dòng một sự kiện |
-| Quy mô | normal 100 evt/s, peak 200 evt/s, flash 500 evt/s (burst) |
-| Tốc độ phát sinh | 100 → 500 sự kiện/giây; flash sale tăng 2,5 lần |
-| Số lượng mẫu nộp | 100 bản ghi trong `data/sample/sample_events.json` |
-| Ước tính Volume | 200 evt/s × 86.400 ≈ **17,3 triệu bản ghi/ngày** (~vài GB/ngày) |
+| Nguồn | `src/generate_events.py` — sinh event theo phiên |
+| Định dạng | Apache Parquet, nén Snappy; hỗ trợ thêm JSON để kiểm tra |
+| Đường dẫn mặc định | `data/raw/events_raw/` |
+| Quy mô mặc định | 1.000.000 event, 20.000 user, 2.000 sản phẩm, 30 ngày |
+| Có thể mở rộng | 5.000.000 event hoặc hơn bằng `--events` |
+| Cách sinh | Chọn user theo mức độ hoạt động, sinh session, thêm nhiễu/trùng/muộn/bot |
+| Cửa sổ thời gian | 30 ngày, bắt đầu `2026-11-01` theo UTC (có thể đổi) |
+| Tỷ lệ nhiễu mặc định | 2% dirty, 0,5% duplicate, 2% late, 5% failed |
+| File thống kê | `data/raw/generation_stats.json` |
 
-### Schema bản ghi
+### 2.1. Schema event thô
 
 | Trường | Kiểu | Ví dụ | Ý nghĩa |
 |---|---|---|---|
-| `event_id` | string | `evt-000000001` | Định danh duy nhất, dùng để dedupe ở nhóm sau |
-| `seq` | int | `1` | Số thứ tự tăng dần, dùng để phát hiện mất gói khi kiểm chứng |
-| `scenario` | string | `flash` | Nhãn kịch bản tải, consumer lọc theo trường này |
-| `event_type` | enum | `add_to_cart` | `view_product`, `search`, `add_to_cart`, `checkout`, `purchase` |
-| `user_id` | string | `u_1024` | Mã người dùng giả, cũng là Kafka key |
-| `session_id` | string | `s_0021_4821` | Mã phiên truy cập |
-| `product_id` | string | `p_1001` | Mã sản phẩm |
-| `category` | enum | `electronics` | `electronics`, `fashion`, `home`, `beauty` |
-| `price` | int | `1290000` | Đơn giá (VNĐ) |
-| `quantity` | int | `1` | Số lượng |
-| `status` | enum | `success` | `success` hoặc `failed` (5% checkout/purchase thất bại) |
-| `device` | enum | `mobile` | `mobile`, `web`, `tablet` |
-| `city` | string | `HCM` | Khu vực |
-| `is_bot` | bool | `false` | ~1% sự kiện nhiễu/bot → thể hiện **Veracity** |
-| `producer_ts_ms` | int | `1763974262150` | Timestamp gửi (ms), dùng đo ack latency & E2E latency |
-| `ts` | string | `2026-11-24T09:31:02.150Z` | Thời gian sự kiện (ISO 8601, UTC) |
+| `event_id` | string | `evt-000000000123` | Khóa duy nhất của event, dùng để dedup |
+| `event_time_ms` | long | `1793512500000` | Thời điểm event xảy ra (epoch ms, UTC) |
+| `ingestion_time_ms` | long | `1793512500145` | Thời điểm hệ thống nhận event (epoch ms) |
+| `event_type` | string | `add_to_cart` | `search`, `view_product`, `add_to_cart`, `remove_from_cart`, `checkout`, `purchase` |
+| `user_id` | string | `u_100338` | Mã người dùng |
+| `session_id` | string | `s_u_100338_0001` | Mã phiên |
+| `session_seq` | int | `1` | Số thứ tự phiên của user |
+| `user_type` | string | `returning` | `new` hoặc `returning` |
+| `device` | string | `mobile` | `mobile`, `web`, `tablet` |
+| `city` | string | `HCM` | `HCM`, `HN`, `DN`, `Hue`, `CT`, `HP`, `BD`, `Other` |
+| `product_id` | string | `p_00042` | Mã sản phẩm; có thể null ở event search |
+| `category` | string | `electronics` | `electronics`, `fashion`, `home`, `beauty`, `sports`, `books` |
+| `price` | long | `1290000` | Đơn giá (VND) |
+| `quantity` | int | `2` | Số lượng |
+| `discount` | long | `129000` | Giảm giá trên một đơn vị (VND) |
+| `status` | string | `success` | `success` hoặc `failed` |
+| `is_bot` | boolean | `false` | Cờ bot do nguồn gắn |
+| `order_id` | string | `o_0000000123` | Mã đơn; bắt buộc với purchase thành công |
+| `payment_method` | string | `cod` | `cod`, `card`, `ewallet`, `bank_transfer` |
+| `referrer` | string | `google` | `google`, `facebook`, `tiktok`, `direct`, `email`, `ads` |
+| `_dirty_reason` | string | `negative_price` | Nhãn kiểm thử của generator; bị loại khỏi dữ liệu sạch |
 
-### Ví dụ một bản ghi
+### 2.2. Ví dụ bản ghi
 
 ```json
 {
-  "event_id": "evt-000000123",
-  "seq": 123,
-  "scenario": "normal",
-  "event_type": "add_to_cart",
-  "user_id": "u_1024",
-  "session_id": "s_0021_4821",
-  "product_id": "p_1001",
-  "category": "electronics",
-  "price": 1290000,
-  "quantity": 1,
-  "status": "success",
+  "event_id": "evt-000000000123",
+  "event_time_ms": 1793512500000,
+  "ingestion_time_ms": 1793512500145,
+  "event_type": "purchase",
+  "user_id": "u_100338",
+  "session_id": "s_u_100338_0001",
+  "session_seq": 1,
+  "user_type": "returning",
   "device": "mobile",
   "city": "HCM",
+  "product_id": "p_00042",
+  "category": "electronics",
+  "price": 1290000,
+  "quantity": 2,
+  "discount": 129000,
+  "status": "success",
   "is_bot": false,
-  "producer_ts_ms": 1763974262150,
-  "ts": "2026-11-24T09:31:02.150Z"
+  "order_id": "o_0000000123",
+  "payment_method": "cod",
+  "referrer": "google",
+  "_dirty_reason": null
 }
 ```
 
-## 3. Output (Yêu cầu 5.4)
+Mẫu 100 dòng sạch, dễ đọc nằm tại `data/sample/sample_events.json`.
 
-| Thuộc tính | Giá trị |
+---
+
+## 3. Processing: quy tắc làm sạch
+
+Thứ tự xử lý trong `src/spark_clean.py`:
+
+1. Đọc Parquet theo schema cố định.
+2. Sinh cột dẫn xuất: `event_ts`, `ingestion_ts`, `dt`, `event_hour`,
+   `ingestion_delay_ms`, `is_late`, `gross_amount`, `net_amount`.
+3. **Dedup theo `event_id`**, giữ bản ghi có `ingestion_time_ms` mới nhất.
+4. Validate và gắn `rejection_reason`.
+5. Ghi dữ liệu sạch và dữ liệu bị loại thành hai dataset riêng.
+
+### 3.1. Cột dẫn xuất
+
+| Cột | Công thức / ý nghĩa |
 |---|---|
-| Đối tượng | Topic Kafka `ecom.events.raw` |
-| Partitions | 6 (cho phép tăng consumer song song) |
-| Key | `user_id` (các sự kiện cùng user đi cùng partition) |
-| Value | JSON như schema trên |
-| Log đầu ra | `logs/producer_<scenario>.log` (per-second throughput, ack p95) |
-| Số liệu đầu ra | `data/results/producer_<scenario>.json`, `data/results/consumer_<scenario>.json` |
-| Bảng tổng hợp | `docs/RESULTS.md` |
+| `event_ts` | `to_timestamp(event_time_ms / 1000)` |
+| `ingestion_ts` | `to_timestamp(ingestion_time_ms / 1000)` |
+| `dt` | `date_format(event_ts, 'yyyy-MM-dd')`, dùng để partition |
+| `event_hour` | Giờ UTC của `event_ts` |
+| `ingestion_delay_ms` | `ingestion_time_ms - event_time_ms` |
+| `is_late` | `ingestion_delay_ms > 1 giờ` |
+| `gross_amount` | `price * quantity` |
+| `net_amount` | `(price - discount) * quantity` |
 
-Ví dụ dòng log thành công:
+### 3.2. Quy tắc loại dòng
 
-```text
-2026-11-24 09:31:03,102 | INFO | sec=006 target=500 sent_sec=500 acked_total=2100 ack_p95_ms=11.4 loop_ms=42.7
+| `rejection_reason` | Điều kiện |
+|---|---|
+| `missing_event_id` | `event_id` null hoặc rỗng |
+| `null_user` | `user_id` null hoặc rỗng |
+| `invalid_event_type` | Không thuộc 6 event type hợp lệ |
+| `invalid_price` | Event sản phẩm nhưng `price` null hoặc `<= 0` |
+| `invalid_quantity` | Event sản phẩm nhưng `quantity` null hoặc `<= 0` |
+| `invalid_time` | Timestamp null/âm hoặc `ingestion_time_ms < event_time_ms` |
+| `missing_product` | Event sản phẩm nhưng thiếu `product_id` hoặc `category` |
+| `negative_net_amount` | `(price - discount) < 0` |
+| `invalid_status` | `status` null hoặc không phải `success`/`failed` |
+| `missing_order_id` | Purchase thành công nhưng thiếu `order_id` |
+
+**Event đến muộn** (`is_late = true`) vẫn là dữ liệu sạch và vẫn được tính KPI;
+cờ này dùng để giám sát độ trễ, không dùng để loại dòng.
+
+### 3.3. Output Processing
+
+| Đường dẫn | Nội dung |
+|---|---|
+| `data/processed/events_clean/` | Dữ liệu sạch, Parquet, partition theo `dt` |
+| `data/processed/rejected/` | Dòng bị loại, giữ các cột flag và `rejection_reason` |
+| `data/analytics/quality_metrics.json` | Tổng dòng, số trùng, số loại, lý do loại, bot/failed/late |
+| `data/analytics/quality_metrics.csv` | Phiên bản CSV để đưa vào báo cáo |
+
+---
+
+## 4. Analytics: định nghĩa KPI
+
+Các KPI doanh thu và phễu **loại bot** (`is_bot = true`) khỏi denominator.
+Failed event vẫn nằm trong dữ liệu sạch nhưng không được tính là purchase thành công.
+
+| KPI | Công thức |
+|---|---|
+| Business events | Số event sạch có `is_bot = false` |
+| Users | `countDistinct(user_id)` trên business events |
+| Sessions | `countDistinct(session_id)` trên business events |
+| Purchase sessions | Số phiên có ít nhất một `purchase` + `status = success` |
+| Orders | `countDistinct(order_id)` của purchase thành công |
+| GMV | `sum(net_amount)` của purchase thành công |
+| AOV | `GMV / Orders` |
+| GMV/user | `GMV / Users` |
+| Conversion rate | `Purchase sessions / Sessions` |
+| Cart abandonment | Phiên có `add_to_cart` nhưng không có purchase thành công / phiên có `add_to_cart` |
+| Repeat purchase rate | User có `>= 2` đơn / user có ít nhất 1 đơn |
+| Avg events/session | `Business events / Sessions` |
+| Session duration P50/P95 | `percentile_approx(duration_s, 0.5/0.95)` |
+| Bot event share | Event bot / tổng event sạch |
+| Failed event share | Event `status = failed` / tổng event sạch |
+| Late event share | Event `is_late = true` / tổng event sạch |
+
+### 4.1. Phễu
+
+Phễu tính theo **session**, không theo event:
+
+- Bước 1: phiên có `view_product`.
+- Bước 2: phiên có `add_to_cart`.
+- Bước 3: phiên có `checkout` (kể cả checkout failed).
+- Bước 4: phiên có `purchase` thành công.
+
+Mỗi bước báo cáo số phiên, tỷ lệ so với bước trước và tỷ lệ so với bước đầu.
+
+---
+
+## 5. Output Analytics (Yêu cầu 5.4)
+
+| File | Cột chính |
+|---|---|
+| `kpi_summary.json` / `.csv` | Toàn bộ KPI tổng quan |
+| `funnel.csv` | `step`, `sessions`, `rate_from_previous`, `rate_from_view` |
+| `daily_metrics.csv` | `dt`, `events`, `sessions`, `users`, `gmv_vnd`, `orders` |
+| `hourly_metrics.csv` | `event_hour`, `events`, `sessions`, `gmv_vnd`, `orders` |
+| `revenue_by_category.csv` | `category`, `gmv_vnd`, `units`, `orders`, `gmv_share` |
+| `revenue_by_city.csv` | `city`, `gmv_vnd`, `units`, `orders`, `gmv_share` |
+| `revenue_by_device.csv` | `device`, `gmv_vnd`, `units`, `orders`, `gmv_share` |
+| `revenue_by_user_type.csv` | `user_type`, `gmv_vnd`, `units`, `orders`, `gmv_share` |
+| `revenue_by_referrer.csv` | `referrer`, `gmv_vnd`, `units`, `orders`, `gmv_share` |
+| `revenue_by_payment_method.csv` | `payment_method`, `gmv_vnd`, `units`, `orders`, `gmv_share` |
+| `top_products.csv` | `product_id`, `category`, `gmv_vnd`, `units`, `orders`, `views` |
+| `cart_abandonment_by_*.csv` | `cart_sessions`, `abandoned_sessions`, `abandonment_rate` |
+| `conversion_by_device.csv`, `conversion_by_user_type.csv` | `sessions`, `purchase_sessions`, `conversion_rate` |
+| `session_duration_distribution.csv` | `bucket`, `count` |
+| `late_events_by_day.csv` | `dt`, `events`, `late_events`, `avg_delay_ms`, `late_rate` |
+| `quality_impact.csv` | Bot, failed, late, GMV failed |
+
+### 5.1. Ví dụ output
+
+`funnel.csv`:
+
+```csv
+step,sessions,rate_from_previous,rate_from_view
+view_product,182345,1.0,1.0
+add_to_cart,31200,0.1711,0.1711
+checkout,11200,0.3590,0.0614
+purchase_success,7800,0.6964,0.0428
 ```
 
-## 4. Đặc trưng Big Data bắt buộc (Yêu cầu 5.2)
+`kpi_summary.json` (trích):
 
-| Đặc trưng | Bằng chứng trong project |
-|---|---|
-| **Velocity** | 100 → 200 → 500 evt/s; log theo từng giây trong `logs/producer_*.log` |
-| **Volume** | ~17,3 triệu bản ghi/ngày ở 200 evt/s → không thể xử lý bằng một file Pandas |
-| **Variety** *(bonus)* | Clickstream + giao dịch + trạng thái thiết bị trong cùng một luồng JSON |
-| **Veracity** *(bonus)* | `is_bot`, `status=failed` → nhóm sau phải lọc trước khi tính KPI |
-| **Value** *(bonus)* | Output dùng để tính GMV, conversion rate, AOV ở nhóm Analytics |
+```json
+{
+  "clean_events": 980000,
+  "business_events": 720000,
+  "sessions": 250000,
+  "orders": 7800,
+  "gmv_vnd": 123456789000,
+  "aov_vnd": 15827800,
+  "conversion_rate": 0.0312,
+  "cart_abandonment_rate": 0.75
+}
+```
 
-## 5. Công nghệ và vai trò (Yêu cầu 5.5)
+Số liệu thực tế của lần chạy gần nhất nằm trong `data/analytics/` và
+`docs/ANALYTICS_RESULTS.md`.
 
-| Công nghệ | Vai trò / lý do chọn |
-|---|---|
-| Python + `kafka-python` | Sinh sự kiện mô phỏng, kiểm soát tốc độ và burst; client thuần Python, dễ cài |
-| Apache Kafka (KRaft) | Tách nguồn và tiêu dùng, đệm được tải cao; không cần Zookeeper → dựng nhanh |
-| 6 partitions | Cho phép tăng số consumer khi tải tăng (lập luận scale) |
-| Docker Compose | Môi trường tái lập: một lệnh có Kafka + producer + consumer |
-| `acks=all`, `retries=3` | Đảm bảo bản ghi tới broker, giảm mất dữ liệu |
+---
 
-## 6. Kiểm chứng (Yêu cầu 5.7)
+## 6. Cấu hình và khả năng tái lập (Yêu cầu 5.8)
 
-`src/consumer_verify.py` dùng `auto_offset_reset=earliest` + `group_id` mới mỗi lần chạy, nên luôn đọc lại từ đầu topic. Consumer:
+| Tham số | Mặc định | Ý nghĩa |
+|---|---|---|
+| `--events` | 1.000.000 | Số event cần sinh |
+| `--users` | 20.000 | Số user |
+| `--products` | 2.000 | Số sản phẩm |
+| `--days` | 30 | Số ngày dữ liệu |
+| `--seed` | 42 | Seed để tái lập dữ liệu |
+| `--dirty-rate` | 0,02 | Tỷ lệ dòng bị làm lỗi |
+| `--duplicate-rate` | 0,005 | Tỷ lệ event bị nhân bản |
+| `--late-rate` | 0,02 | Tỷ lệ event đến muộn 5 phút–6 giờ |
+| `--failed-rate` | 0,05 | Tỷ lệ checkout/purchase failed |
+| `SPARK_DRIVER_MEMORY` | `3g` | Bộ nhớ driver Spark |
+| `SPARK_SHUFFLE_PARTITIONS` | `16` | Số partition shuffle |
 
-- Đếm `received`, `unique`, `duplicates`, `missing` (so trên `seq`).
-- Đo độ trễ **Producer → Broker** = `msg.timestamp - producer_ts_ms` (dùng được cả khi consumer đọc lại từ đầu).
-- `replay_e2e_*` = thời gian nhận trừ `producer_ts_ms`, chỉ để tham khảo vì bao gồm cả lúc consumer chưa chạy.
-- Thống kê `event_types`, `statuses`, `bot_events`.
-
-Kết quả mẫu và cách đọc nằm trong `docs/DEMO_SCENARIOS.md`.
+Với cùng seed và tham số, dữ liệu sinh ra có cùng phân phối và cùng chuỗi event.
+Spark KPI là deterministic trên cùng input.

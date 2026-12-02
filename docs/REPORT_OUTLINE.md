@@ -1,101 +1,217 @@
-# Dàn ý báo cáo (đúng cấu trúc Mục 6 của đề)
+# Dàn ý báo cáo cuối kỳ (khoảng 30 trang)
 
-Khuyến nghị ~30 trang A4 (không tính bìa, mục lục, tài liệu tham khảo, phụ lục).
+> Báo cáo kết quả tự sinh: [`ANALYTICS_RESULTS.md`](ANALYTICS_RESULTS.md).
+> Tài liệu này là dàn ý để nhóm viết báo cáo PDF, không thay thế báo cáo kết quả.
 
-## Trang bìa + Tóm tắt
+## Trang bìa và thông tin nhóm
 
-- Tên đề tài: *Xây dựng luồng thu thập sự kiện hành vi người dùng và giao dịch realtime trên sàn thương mại điện tử*.
-- Học phần, lớp, 3 thành viên, phân công thực tế (xem `ASSIGNMENT.md`).
-- Tóm tắt 150–250 từ: bài toán, pipeline `Sources → Ingestion`, Kafka + Python, dữ liệu synthetic 100–500 evt/s, kết quả throughput/latency, không mất gói.
+- Tên đề tài: **Phân tích dữ liệu hành vi thương mại điện tử bằng PySpark — Processing → Analytics**.
+- Học phần, lớp, giảng viên.
+- Thành viên và phân công thực tế (xem `docs/ASSIGNMENT.md`).
+
+## Tóm tắt (150–250 từ)
+
+Cần nêu đủ: bài toán, phạm vi Processing → Analytics, quy mô dữ liệu, công nghệ
+(PySpark, Parquet, Spark SQL), các KPI chính và kết quả nổi bật. Không đưa quá
+nhiều số vào phần này; chọn 3–4 con số mạnh nhất từ `ANALYTICS_RESULTS.md`.
+
+Gợi ý:
+
+> Đồ án xây dựng pipeline batch xử lý 1 triệu event thương mại điện tử bằng
+> PySpark. Pipeline làm sạch, loại trùng, kiểm tra schema, lưu Parquet và tính
+> KPI bằng Spark SQL. Kết quả gồm phễu chuyển đổi, GMV/AOV, tỷ lệ bỏ giỏ, mua lại
+> và hiệu quả theo ngành hàng, thiết bị, kênh. Hệ thống chạy trong Docker, có
+> test tự động và tái lập bằng một lệnh.
 
 ## 1. Giới thiệu
 
-- Bối cảnh: sàn TMĐT phát sinh clickstream + giao dịch liên tục.
-- Mục tiêu: đưa dữ liệu vào Kafka ổn định, đo được tốc độ/độ trễ, làm đầu vào cho nhóm Storage.
-- Câu hỏi kỹ thuật: giữ được bao nhiêu evt/s khi flash sale? Có mất gói không? Cấu hình partition nào đủ?
+- Bối cảnh thương mại điện tử: dữ liệu clickstream và giao dịch tăng nhanh.
+- Vấn đề: dữ liệu thô có trùng, thiếu, sai kiểu, bot, event muộn; không thể
+  phân tích trực tiếp.
+- Mục tiêu:
+  - Xây pipeline xử lý dữ liệu lớn từ raw event đến KPI.
+  - Chứng minh pipeline hoạt động trên 1–5 triệu event.
+  - Đưa ra insight nghiệp vụ có thể hành động.
+- Phạm vi: Processing → Analytics; không làm ingestion real-time, không làm dashboard.
+- Câu hỏi kỹ thuật:
+  1. Làm sạch và dedup 1 triệu event bằng Spark như thế nào?
+  2. Các KPI nào phản ánh đúng hành vi mua hàng?
+  3. Chất lượng dữ liệu ảnh hưởng thế nào đến KPI?
+  4. Pipeline có thể mở rộng lên 5 triệu event không?
 
-## 2. Cơ sở và công nghệ liên quan
+## 2. Cơ sở lý thuyết và công nghệ liên quan
 
-- Khái niệm 5V, cụ thể: Velocity, Volume, Variety, Veracity, Value.
-- Kafka: topic, partition, key, producer ack, consumer group, offset, earliest.
-- so sánh ngắn: batch (file CSV) vs streaming (Kafka) → chọn streaming vì cần tốc độ phát sinh cao.
+- Đặc trưng Big Data: Volume, Velocity, Variety, Veracity, Value.
+- Xử lý batch vs streaming; vì sao chọn batch cho bài toán KPI lịch sử.
+- Apache Spark: DataFrame, lazy evaluation, partition, shuffle, cache/persist.
+- Parquet: columnar, nén, predicate pushdown, partition.
+- Spark SQL: `groupBy`, `countDistinct`, `percentile_approx`, window.
+- Docker: tái lập môi trường Python 3.11 + Java 17.
+
+Chỉ trình bày lý thuyết gắn trực tiếp với quyết định thiết kế, tránh lan man.
 
 ## 3. Dữ liệu và yêu cầu
 
-- Copy bảng schema và ví dụ từ `DATA_CONTRACT.md`.
-- Ghi rõ dữ liệu **synthetic**, 50 session, 12 sản phẩm, 4 danh mục.
-- Input/output, data contract, ranh giới với nhóm sau.
-- Đặc trưng Big Data: ít nhất 2 (Velocity + Volume), thêm Veracity/Value.
+- Nguồn: generator theo phiên, mô phỏng hành vi thật.
+- Schema 21 trường; bảng trường chính và ví dụ bản ghi.
+- Quy mô: 1 triệu event, 20k user, 2k sản phẩm, 30 ngày.
+- Phân phối: 6 ngành hàng, 8 thành phố, 3 thiết bị, 6 kênh, 4 phương thức thanh toán.
+- Nhiễu: 2% dirty, 0,5% duplicate, 2% late, 5% failed, bot.
+- Đặc trưng Big Data và lý do cần Spark.
+- Input/output contract: trích `docs/DATA_CONTRACT.md`.
+- Dữ liệu mẫu: `data/sample/sample_events.json`.
+
+Bảng gợi ý:
+
+| Đặc trưng | Giá trị / bằng chứng |
+|---|---|
+| Volume | 1.000.000 event, raw/clean Parquet |
+| Velocity | Tốc độ sinh event và thời gian xử lý batch |
+| Variety | Nhiều event type và chiều phân tích |
+| Veracity | Tỷ lệ lỗi, trùng, bot, late |
+| Value | GMV, conversion, abandonment, top sản phẩm |
 
 ## 4. Thiết kế hệ thống
 
-- Sơ đồ data-flow (vẽ bằng draw.io):
-
-```text
-[Generator Python] -> [Producer: key=user_id] -> [Kafka ecom.events.raw, 6 partitions]
-                                                       |
-                                                       +-> [Consumer verify: earliest, group mới]
-                                                       +-> (nhóm sau) Ingestion -> Storage
-```
-
-- Bảng công nghệ kèm **lý do chọn** (chép từ mục 5 của `DATA_CONTRACT.md`).
-- Cấu hình chính: `acks=all`, `retries=3`, `linger_ms=10`, 6 partitions, KRaft single broker.
+- Sơ đồ data-flow (dùng Mermaid trong README hoặc vẽ lại bằng draw.io).
+- Thành phần:
+  1. Generator.
+  2. Raw storage.
+  3. Spark cleaning.
+  4. Clean/rejected storage.
+  5. Spark KPI.
+  6. Charts + report.
+- Giao diện dữ liệu giữa các bước (schema, format, partition).
+- Quyết định thiết kế và lập luận:
+  - Vì sao Parquet thay vì CSV/JSON.
+  - Vì sao dedup trước validate.
+  - Vì sao tách rejected dataset.
+  - Vì sao KPI loại bot nhưng vẫn thống kê bot.
+  - Vì sao partition theo `dt`.
+  - Vì sao dùng `local[*]` và cách scale.
+- Cấu hình Spark: driver memory, shuffle partitions, AQE.
 
 ## 5. Cài đặt và triển khai
 
-- `docker compose up -d --wait kafka`.
-- Giải thích 2 listener: `localhost:9092` cho host, `kafka:9094` cho container.
-- Cách chạy producer/consumer/analyze (copy từ README).
-- Xử lý lỗi: `NoBrokersAvailable`, profile, topic chưa có data.
+- Môi trường: Docker, Python 3.11, OpenJDK 17, PySpark 3.5.1.
+- Cấu trúc mã nguồn.
+- Luồng chạy: `run_pipeline.sh`.
+- Các job:
+  - `generate_events.py`.
+  - `spark_clean.py`.
+  - `spark_kpi.py`.
+  - `make_charts.py`, `build_report.py`.
+- Xử lý lỗi:
+  - Output tồn tại → yêu cầu `--overwrite`.
+  - Spark schema cố định.
+  - Dòng lỗi không làm chết job mà vào rejected.
+  - JSON serialization cho cột ngày.
+- Cách chạy: `make build`, `make smoke`, `make full`, `make test`.
 
 ## 6. Thực nghiệm và đánh giá
 
-- 3 kịch bản normal/peak/flash (xem `DEMO_SCENARIOS.md`).
-- Tiêu chí: achieved rate, ack p95, missing seq, duplicates, Producer→Broker p95 (`replay_e2e_*` chỉ tham khảo).
-- Bảng kết quả từ `docs/RESULTS.md` + biểu đồ `throughput.png`.
-- Phân tích: tại sao missing = 0; latency tăng thế nào khi burst; với 6 partitions thì scale ra sao.
+### 6.1. Kịch bản
+
+| Kịch bản | Mục tiêu | Lệnh |
+|---|---|---|
+| Unit test | Kiểm tra generator/validation | `make test` |
+| Smoke | Chạy end-to-end 20k event | `make smoke` |
+| Full | Chạy 1 triệu event | `make full` |
+| Quality stress | Tăng dirty rate lên 10% | `--dirty-rate 0.10` |
+| Scale | Chạy 5 triệu event | `--events 5000000` |
+
+### 6.2. Chỉ số đo
+
+- Thời gian sinh dữ liệu, event/giây.
+- Thời gian Spark clean, Spark KPI.
+- Tổng thời gian pipeline.
+- Số dòng raw, sau dedup, rejected, clean.
+- Kích thước raw/clean Parquet.
+- KPI và biểu đồ.
+
+### 6.3. Kết quả
+
+- Chèn bảng từ `docs/ANALYTICS_RESULTS.md`.
+- Chèn 6–8 biểu đồ quan trọng:
+  1. Phễu.
+  2. Chất lượng dữ liệu.
+  3. GMV theo ngành hàng.
+  4. GMV theo ngày.
+  5. Thiết bị.
+  6. Bỏ giỏ.
+  7. Top sản phẩm.
+  8. Event muộn/bot.
+
+### 6.4. Nhận xét
+
+- Điểm rơi lớn nhất trong phễu.
+- Ngành hàng/kênh/thiết bị đóng góp chính.
+- Mức độ ảnh hưởng của bot, failed, late.
+- Quan hệ giữa chất lượng dữ liệu và độ tin cậy KPI.
+- Thời gian xử lý có phù hợp với quy mô không.
 
 ## 7. Kết quả demo
 
-- Chèn ảnh log producer, log consumer, `kafka-console-consumer`, `docker compose ps`.
-- Mô tả luồng demo: sinh dữ liệu → gửi → ack → consumer đọc từ earliest → bảng số liệu.
+- Ảnh chụp terminal khi chạy `make full`.
+- Ảnh chụp cây thư mục output.
+- Ảnh biểu đồ.
+- Trích `kpi_summary.json`.
+- Trích file rejected để chứng minh lỗi được bắt.
+- Mô tả luồng demo 5–7 phút (xem `docs/DEMO_SCENARIOS.md`).
 
 ## 8. Thảo luận
 
-- Điểm mạnh: tái lập bằng 1 lệnh Docker; có consumer tự kiểm chứng; burst 500 evt/s.
-- Hạn chế: mới 1 broker (single point of failure), dữ liệu mô phỏng chưa có độ trễ mạng thật, chưa đo với consumer group > 1.
-- Bài học: chọn `key=user_id` giúp giữ thứ tự per-user; `seq` giúp phát hiện mất gói; `producer_ts_ms` giúp đo E2E mà không cần đồng hồ tập trung.
-- Hướng cải tiến: tăng 3 broker, thêm Schema Registry, đẩy sang nhóm Storage lưu Parquet partition theo ngày/danh mục.
+### Điểm mạnh
+
+- Đúng scope Processing → Analytics.
+- Dữ liệu đủ lớn, có nhiễu thực tế.
+- Tách rõ raw/clean/rejected.
+- KPI có định nghĩa rõ, loại bot khỏi doanh thu.
+- Có test, Docker, báo cáo tự sinh, tái lập một lệnh.
+- Có thể scale bằng tham số và Spark cluster.
+
+### Hạn chế
+
+- Dữ liệu synthetic, chưa phải dữ liệu doanh nghiệp thật.
+- Local mode, chưa đo trên cluster nhiều máy.
+- Chưa có streaming, dashboard, dự báo.
+- Chưa có dữ liệu chi phí marketing để tính ROAS/LTV.
+
+### Bài học kỹ thuật
+
+- Schema cố định giúp tránh lỗi suy luận kiểu.
+- Dedup phải có tiêu chí rõ (giữ bản mới nhất).
+- Không nên loại bot khỏi dữ liệu sạch; chỉ loại khỏi KPI nghiệp vụ.
+- Cần phân biệt event muộn (vẫn hợp lệ) và event sai thời gian (bị loại).
+- Caching/persist và số partition ảnh hưởng lớn đến thời gian chạy.
+
+### Hướng cải tiến
+
+- Kafka + Structured Streaming cho KPI real-time.
+- Delta Lake/Iceberg cho ACID và time travel.
+- Dashboard Superset.
+- Dự báo churn/CLV.
+- Data quality framework (Great Expectations).
 
 ## 9. Kết luận
 
-- Đạt mục tiêu: pipeline chạy, output đúng topic, có bằng chứng số liệu.
-- Kết quả chính: bảng throughput/latency, missing = 0.
-- Khả năng tích hợp: `ecom.events.raw` sẵn sàng làm input cho `Ingestion → Storage`.
+- Trả lời 4 câu hỏi kỹ thuật ở phần 1.
+- Khẳng định mức độ đạt yêu cầu 5.1–5.8.
+- Kết quả chính và khả năng tích hợp với giai đoạn trước/sau.
 
 ## Tài liệu tham khảo
 
-- Apache Kafka documentation — KRaft, producer config, consumer groups.
-- `kafka-python` documentation.
-- Giáo trình/slides Big Data của học phần (phần streaming & Kafka).
+- Apache Spark documentation.
+- PySpark API documentation.
+- Parquet documentation.
+- Docker documentation.
+- Spark: The Definitive Guide (nếu dùng).
+- Tài liệu học phần.
 
 ## Phụ lục
 
-- `README.md` (hướng dẫn chạy), `docker-compose.yml`, `requirements.txt`.
-- Schema + 100 bản ghi mẫu (`data/sample/sample_events.json`).
-- Log + JSON kết quả (`logs/`, `data/results/`).
-- Bảng phân công `ASSIGNMENT.md`.
-- **Khai báo AI** (nếu có dùng): công cụ, mục đích, phần nhóm đã kiểm tra/chỉnh sửa.
-
-## Checklist 8 yêu cầu bắt buộc (Mục 5)
-
-| Yêu cầu | Đã có ở đâu |
-|---|---|
-| 5.1 Quy trình & ranh giới | `DATA_CONTRACT.md` mục 1 |
-| 5.2 Bài toán + ≥2 đặc trưng Big Data | `DATA_CONTRACT.md` mục 4 |
-| 5.3 Input (nguồn, schema, quy mô, tốc độ, ví dụ) | `DATA_CONTRACT.md` mục 2 |
-| 5.4 Output (topic, format, ví dụ) | `DATA_CONTRACT.md` mục 3 |
-| 5.5 Công nghệ + lý do chọn | `DATA_CONTRACT.md` mục 5 |
-| 5.6 Sơ đồ luồng xử lý | `REPORT_OUTLINE.md` mục 4 (vẽ lại thành ảnh) |
-| 5.7 Demo/thực nghiệm + số liệu | `DEMO_SCENARIOS.md`, `docs/RESULTS.md` |
-| 5.8 Khả năng tái lập | `README.md`, `docker-compose.yml`, `requirements.txt`, script sinh dữ liệu |
+- Hướng dẫn chạy.
+- Schema đầy đủ.
+- Danh sách file KPI.
+- Bảng phân công.
+- Ghi chú sử dụng AI (nếu có).

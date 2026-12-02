@@ -1,0 +1,5 @@
+step,sessions,rate_from_previous,rate_from_view
+view_product,127578,0.9986,1.0
+add_to_cart,34180,0.2679,0.2679
+checkout,18532,0.5422,0.1453
+purchase_success,12702,0.6854,0.0996

@@ -1,0 +1,37 @@
+{
+  "finished_at_utc": "2026-12-02T08:00:08+00:00",
+  "config": {
+    "events": 1000000,
+    "users": 20000,
+    "products": 2000,
+    "days": 30,
+    "seed": 42,
+    "start_date": "2026-11-01",
+    "dirty_rate": 0.02,
+    "duplicate_rate": 0.005,
+    "late_rate": 0.02,
+    "failed_rate": 0.05,
+    "spark_driver_memory": "3g",
+    "spark_shuffle_partitions": 16
+  },
+  "stage_seconds": {
+    "generate": 139,
+    "clean": 91,
+    "kpi": 79,
+    "charts": 7,
+    "report": 1,
+    "total": 317
+  },
+  "sizes_bytes": {
+    "raw": 31352864,
+    "clean": 67406570,
+    "rejected": 1686883,
+    "analytics": 12524,
+    "figures": 934871
+  },
+  "generation": {
+    "elapsed_s": 138.6,
+    "events_per_second": 7214.8,
+    "parts": 5
+  }
+}
